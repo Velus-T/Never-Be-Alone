@@ -137,6 +137,15 @@ namespace NeverBeAlone.NPC
             return true;
         }
 
+        /// <summary>
+        /// Clears the hand reference without altering the item's transform or physics
+        /// (used when EquipmentManager moves a held item directly to Equipped state).
+        /// </summary>
+        public void ReleaseHeldItemReference()
+        {
+            _heldItem = null;
+        }
+
         private void EnsureHoldAnchor()
         {
             if (_holdAnchor == null)

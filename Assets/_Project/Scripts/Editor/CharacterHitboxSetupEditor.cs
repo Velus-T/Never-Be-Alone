@@ -24,14 +24,17 @@ namespace NeverBeAlone.Editor
             }
         }
 
-        private static readonly HitboxSpec[] DefaultSpecs =
+        private static HitboxSpec[] GetDefaultSpecs()
         {
-            new HitboxSpec("Hitbox_Head", HumanBodyBones.Head, TouchZone.Head, new Vector3(0f, 0.11f, 0.01f), 0.135f),
-            new HitboxSpec("Hitbox_LeftShoulder", HumanBodyBones.LeftShoulder, TouchZone.LeftShoulder, new Vector3(0f, 0.02f, 0f), 0.085f),
-            new HitboxSpec("Hitbox_RightShoulder", HumanBodyBones.RightShoulder, TouchZone.RightShoulder, new Vector3(0f, 0.02f, 0f), 0.085f),
-            new HitboxSpec("Hitbox_LeftHand", HumanBodyBones.LeftHand, TouchZone.LeftHand, new Vector3(0f, 0.03f, 0f), 0.075f),
-            new HitboxSpec("Hitbox_RightHand", HumanBodyBones.RightHand, TouchZone.RightHand, new Vector3(0f, 0.03f, 0f), 0.075f)
-        };
+            return new[]
+            {
+                new HitboxSpec("Hitbox_Head", HumanBodyBones.Head, TouchZone.Head, new Vector3(0f, 0.11f, 0.01f), 0.135f),
+                new HitboxSpec("Hitbox_LeftShoulder", HumanBodyBones.LeftShoulder, TouchZone.LeftShoulder, new Vector3(0f, 0.02f, 0f), 0.085f),
+                new HitboxSpec("Hitbox_RightShoulder", HumanBodyBones.RightShoulder, TouchZone.RightShoulder, new Vector3(0f, 0.02f, 0f), 0.085f),
+                new HitboxSpec("Hitbox_LeftHand", HumanBodyBones.LeftHand, TouchZone.LeftHand, new Vector3(0f, 0.03f, 0f), 0.075f),
+                new HitboxSpec("Hitbox_RightHand", HumanBodyBones.RightHand, TouchZone.RightHand, new Vector3(0f, 0.03f, 0f), 0.075f)
+            };
+        }
 
         [MenuItem("Never Be Alone/Setup Character Hitboxes")]
         public static void SetupHitboxesOnSelected()
@@ -53,7 +56,7 @@ namespace NeverBeAlone.Editor
             int createdCount = 0;
             int skippedCount = 0;
 
-            foreach (HitboxSpec spec in DefaultSpecs)
+            foreach (HitboxSpec spec in GetDefaultSpecs())
             {
                 Transform bone = animator.GetBoneTransform(spec.Bone);
                 if (bone == null)
