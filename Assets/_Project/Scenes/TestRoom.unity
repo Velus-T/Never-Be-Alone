@@ -295,6 +295,9 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: -1728013695380148634, guid: 911f801fe1e6acd42b9d7d625ebefc9c, type: 3}
       insertIndex: -1
       addedObject: {fileID: 621380772}
+    - targetCorrespondingSourceObject: {fileID: -1728013695380148634, guid: 911f801fe1e6acd42b9d7d625ebefc9c, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 621380773}
   m_SourcePrefab: {fileID: -3956505258223990651, guid: 911f801fe1e6acd42b9d7d625ebefc9c, type: 3}
 --- !u!1 &122858037
 GameObject:
@@ -1066,6 +1069,23 @@ MonoBehaviour:
   handController: {fileID: 0}
   holderId: npc_anna
   softClothingBindings: []
+--- !u!114 &621380773
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 621380761}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a85e51f0fca4be94a8bdf59364ec7f68, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.Interaction.CharacterTouchResponder
+  detector: {fileID: 1505922438}
+  expressionController: {fileID: 0}
+  lookAtController: {fileID: 0}
+  defaultReactionDuration: 1.6
+  headPatReactionDuration: 2.2
 --- !u!1 &820854892
 GameObject:
   m_ObjectHideFlags: 0
@@ -1639,6 +1659,7 @@ GameObject:
   - component: {fileID: 1505922435}
   - component: {fileID: 1505922437}
   - component: {fileID: 1505922436}
+  - component: {fileID: 1505922438}
   m_Layer: 0
   m_Name: RoomSystems
   m_TagString: Untagged
@@ -1759,6 +1780,25 @@ Animator:
   m_AllowConstantClipSamplingOptimization: 1
   m_KeepAnimatorStateOnDisable: 0
   m_WriteDefaultValuesOnDisable: 0
+--- !u!114 &1505922438
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1505922430}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 67c886723f8cb4045b723534011b56b5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.Interaction.DirectInteractionDetector
+  targetCamera: {fileID: 0}
+  maxRayDistance: 15
+  swipeThresholdPixels: 35
+  maxIntensityDistancePixels: 220
+  hitboxLayerMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
 --- !u!1 &1566994389
 GameObject:
   m_ObjectHideFlags: 0
