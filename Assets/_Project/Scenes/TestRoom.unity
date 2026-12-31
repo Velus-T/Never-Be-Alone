@@ -1660,6 +1660,10 @@ GameObject:
   - component: {fileID: 1505922437}
   - component: {fileID: 1505922436}
   - component: {fileID: 1505922438}
+  - component: {fileID: 1505922442}
+  - component: {fileID: 1505922441}
+  - component: {fileID: 1505922440}
+  - component: {fileID: 1505922439}
   m_Layer: 0
   m_Name: RoomSystems
   m_TagString: Untagged
@@ -1799,6 +1803,77 @@ MonoBehaviour:
   hitboxLayerMask:
     serializedVersion: 2
     m_Bits: 4294967295
+--- !u!114 &1505922439
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1505922430}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ea9ba41831de6504095b09c8673d2190, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.UI.SimpleChatUI
+  llmClient: {fileID: 1505922440}
+  actionExecutor: {fileID: 1505922442}
+  maxVisibleLines: 6
+--- !u!114 &1505922440
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1505922430}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7bf2b274202fdcc4da7a774c637b25fb, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.AI.LocalLlmClient
+  endpointUrl: http://localhost:11434/api/chat
+  modelName: richardyoung/qwen2.5-3b-instruct-abliterated
+  timeoutSeconds: 45
+  temperature: 0.4
+  promptBuilder: {fileID: 1505922441}
+  actionExecutor: {fileID: 1505922442}
+  interactionDetector: {fileID: 1505922438}
+  maxHistoryMessages: 8
+--- !u!114 &1505922441
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1505922430}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9612b291ee265294eabf38f1b3ac82e0, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.AI.PromptBuilder
+  targetRegistry: {fileID: 1505922432}
+  itemRegistry: {fileID: 1505922434}
+  actionExecutor: {fileID: 1505922442}
+  handController: {fileID: 621380771}
+  characterPersona: "B\u1EA1n l\xE0 Anna, m\u1ED9t nh\xE2n v\u1EADt \u0111\u1ED3ng h\xE0nh th\xE2n thi\u1EC7n trong ph\xF2ng 3D. Tr\u1EA3 l\u1EDDi ng\u1EAFn g\u1ECDn, t\u1EF1 nhi\xEAn b\u1EB1ng ti\u1EBFng Vi\u1EC7t."
+--- !u!114 &1505922442
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1505922430}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ded3407ae4f495b44bc313f3627e6763, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.ActionSystem.ActionExecutor
+  targetRegistry: {fileID: 1505922432}
+  itemRegistry: {fileID: 1505922434}
+  movementController: {fileID: 621380769}
+  handController: {fileID: 621380771}
+  equipmentManager: {fileID: 621380772}
+  playerReceiveAnchor: {fileID: 1998884829}
+  actionTimeoutSeconds: 22
 --- !u!1 &1566994389
 GameObject:
   m_ObjectHideFlags: 0
