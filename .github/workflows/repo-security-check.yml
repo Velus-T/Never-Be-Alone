@@ -1,0 +1,53 @@
+name: Repo Security & Unity Hygiene
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  security-and-hygiene:
+    name: Secret, Privacy & Unity Meta Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for forbidden sensitive or runtime files
+        run: |
+          FORBIDDEN=$(git ls-files | grep -iE '(^|/)\.env($|\.)|anna_memory(\.bak)?\.json$|anna_persona\.local\.txt$|\.local\.txt$|\.(pem|key|pfx|p12|keystore|jks)$|^(Library|Temp|Logs|UserSettings)/' || true)
+          if [ -n "$FORBIDDEN" ]; then
+            echo "::error::Forbidden sensitive or local runtime files detected in Git:"
+            echo "$FORBIDDEN"
+            exit 1
+          fi
+          echo "No forbidden sensitive or runtime files tracked."
+
+      - name: Scan C# scripts for hardcoded secrets or private keys
+        run: |
+          MATCHES=$(grep -rnE '(BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{32,}|AIza[0-9A-Za-z_-]{35})' Assets/_Project/Scripts || true)
+          if [ -n "$MATCHES" ]; then
+            echo "::error::Potential hardcoded secret or private key detected:"
+            echo "$MATCHES"
+            exit 1
+          fi
+          echo "No hardcoded secrets found in Assets/_Project/Scripts."
+
+      - name: Verify Unity .meta files under Assets/_Project
+        run: |
+          MISSING=0
+          while IFS= read -r item; do
+            if [ ! -f "${item}.meta" ]; then
+              echo "::error::Missing Unity .meta file for: $item"
+              MISSING=1
+            fi
+          done < <(find Assets/_Project -mindepth 1 -maxdepth 4 ! -name '*.meta' ! -name '.gitkeep')
+
+          if [ "$MISSING" -ne 0 ]; then
+            exit 1
+          fi
+          echo "All checked Assets/_Project items have matching .meta files."
