@@ -1457,12 +1457,18 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.Character.CharacterAnimationDriver
   navAgent: {fileID: 0}
+  movementController: {fileID: 0}
   handController: {fileID: 0}
   interactionDetector: {fileID: 0}
   dialogueOrchestrator: {fileID: 0}
+  actionExecutor: {fileID: 0}
+  enforceSmoothAgentTuning: 1
   walkReferenceSpeed: 1.4
+  smoothAgentAcceleration: 3.2
+  smoothAgentAngularSpeed: 210
   accelDampTime: 0.18
   decelDampTime: 0.26
+  predictiveBrakingDistance: 0.42
   holdLayerBlendSpeed: 6
   gestureCooldownSeconds: 2.8
   playWelcomeBowOnStart: 1
@@ -2033,12 +2039,18 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.Character.CharacterAnimationDriver
   navAgent: {fileID: 0}
+  movementController: {fileID: 0}
   handController: {fileID: 0}
   interactionDetector: {fileID: 0}
   dialogueOrchestrator: {fileID: 0}
+  actionExecutor: {fileID: 0}
+  enforceSmoothAgentTuning: 1
   walkReferenceSpeed: 1.4
+  smoothAgentAcceleration: 3.2
+  smoothAgentAngularSpeed: 210
   accelDampTime: 0.18
   decelDampTime: 0.26
+  predictiveBrakingDistance: 0.42
   holdLayerBlendSpeed: 6
   gestureCooldownSeconds: 2.8
   playWelcomeBowOnStart: 1
@@ -3180,6 +3192,7 @@ MonoBehaviour:
   memoryManager: {fileID: 0}
   eventFeed: {fileID: 0}
   maxSystemPromptCharacters: 3600
+  localPersonaFileName: anna_persona.local.txt
   characterPersona: "B\u1EA1n l\xE0 Anna, ng\u01B0\u1EDDi b\u1EA1n n\u1EEF \u0111\u1ED3ng h\xE0nh d\u1ECBu d\xE0ng, tinh t\u1EBF v\xE0 lu\xF4n quan t\xE2m \u0111\u1EBFn anh. X\u01B0ng \"em\" g\u1ECDi \"anh\", n\xF3i chuy\u1EC7n ng\u1EAFn g\u1ECDn, \u1EA5m \xE1p, t\u1EF1 nhi\xEAn b\u1EB1ng ti\u1EBFng Vi\u1EC7t chu\u1EA9n x\xE1c."
 --- !u!114 &1505922442
 MonoBehaviour:
@@ -3702,6 +3715,10 @@ PrefabInstance:
       propertyPath: m_Controller
       value: 
       objectReference: {fileID: 9100000, guid: 08703690f74e1df4fb2527cea23aa345, type: 2}
+    - target: {fileID: 4870552773557632513, guid: f132572fe9c0eaa43bf23462ec9246a1, type: 3}
+      propertyPath: m_StabilizeFeet
+      value: 1
+      objectReference: {fileID: 0}
     - target: {fileID: 5159078012444724336, guid: f132572fe9c0eaa43bf23462ec9246a1, type: 3}
       propertyPath: m_LocalPosition.x
       value: 0
@@ -3912,12 +3929,18 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.Character.CharacterAnimationDriver
   navAgent: {fileID: 0}
+  movementController: {fileID: 0}
   handController: {fileID: 0}
   interactionDetector: {fileID: 0}
   dialogueOrchestrator: {fileID: 0}
+  actionExecutor: {fileID: 0}
+  enforceSmoothAgentTuning: 1
   walkReferenceSpeed: 1.4
+  smoothAgentAcceleration: 3.2
+  smoothAgentAngularSpeed: 210
   accelDampTime: 0.18
   decelDampTime: 0.26
+  predictiveBrakingDistance: 0.42
   holdLayerBlendSpeed: 6
   gestureCooldownSeconds: 2.8
   playWelcomeBowOnStart: 1
@@ -3949,10 +3972,10 @@ NavMeshAgent:
   m_Enabled: 1
   m_AgentTypeID: 0
   m_Radius: 0.25
-  m_Speed: 1.6
-  m_Acceleration: 8
+  m_Speed: 1.2
+  m_Acceleration: 3.2
   avoidancePriority: 50
-  m_AngularSpeed: 360
+  m_AngularSpeed: 210
   m_StoppingDistance: 0
   m_AutoTraverseOffMeshLink: 1
   m_AutoBraking: 1
@@ -5027,12 +5050,18 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.Character.CharacterAnimationDriver
   navAgent: {fileID: 0}
+  movementController: {fileID: 0}
   handController: {fileID: 0}
   interactionDetector: {fileID: 0}
   dialogueOrchestrator: {fileID: 0}
+  actionExecutor: {fileID: 0}
+  enforceSmoothAgentTuning: 1
   walkReferenceSpeed: 1.4
+  smoothAgentAcceleration: 3.2
+  smoothAgentAngularSpeed: 210
   accelDampTime: 0.18
   decelDampTime: 0.26
+  predictiveBrakingDistance: 0.42
   holdLayerBlendSpeed: 6
   gestureCooldownSeconds: 2.8
   playWelcomeBowOnStart: 1

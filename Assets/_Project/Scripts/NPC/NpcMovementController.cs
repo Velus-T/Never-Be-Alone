@@ -14,8 +14,8 @@ namespace NeverBeAlone.NPC
     }
 
     /// <summary>
-    /// Controls NPC NavMesh movement with explicit state tracking, completion/failure events,
-    /// and smooth post-arrival / conversational horizontal body orientation.
+    /// Controls NPC NavMesh movement with explicit state tracking, gentle arrival detection,
+    /// and critically-damped horizontal body orientation that coordinates smoothly with Animator cross-fades.
     /// </summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(NavMeshAgent))]
@@ -23,8 +23,8 @@ namespace NeverBeAlone.NPC
     {
         [SerializeField, Min(0.05f)] private float defaultStoppingDistance = 0.25f;
         [SerializeField, Min(1f)] private float movementTimeoutSeconds = 20f;
-        [SerializeField, Min(60f)] private float idleTurnSpeedDegrees = 180f;
-        [SerializeField, Range(0.08f, 0.5f)] private float idleTurnSmoothTime = 0.22f;
+        [SerializeField, Min(60f)] private float idleTurnSpeedDegrees = 165f;
+        [SerializeField, Range(0.08f, 0.5f)] private float idleTurnSmoothTime = 0.26f;
 
         private NavMeshAgent _agent;
         private MovementState _state = MovementState.Idle;
@@ -35,6 +35,7 @@ namespace NeverBeAlone.NPC
 
         private bool _hasFacingTarget;
         private Vector3 _desiredFacingWorldPoint;
+        private float _facingStartDelayTimer;
         private float _idleTurnVelocity;
 
         public MovementState State => _state;
@@ -84,11 +85,12 @@ namespace NeverBeAlone.NPC
                 return;
             }
 
-            if (_agent.remainingDistance <= _agent.stoppingDistance && _agent.velocity.sqrMagnitude < 0.01f)
+            if (_agent.remainingDistance <= _agent.stoppingDistance + 0.03f && _agent.velocity.sqrMagnitude < 0.035f)
             {
                 string finishedTarget = _activeTargetId;
                 _state = MovementState.Arrived;
                 _agent.ResetPath();
+                _facingStartDelayTimer = 0.08f;
                 Debug.Log($"[NpcMovement] Đã đến '{finishedTarget}'.");
                 OnArrived?.Invoke(finishedTarget);
             }
@@ -113,6 +115,7 @@ namespace NeverBeAlone.NPC
         public void ClearFacingTarget()
         {
             _hasFacingTarget = false;
+            _idleTurnVelocity = 0f;
         }
 
         public bool MoveTo(InteractionTarget target)
@@ -148,6 +151,7 @@ namespace NeverBeAlone.NPC
             }
 
             _hasFacingTarget = false;
+            _idleTurnVelocity = 0f;
             _activeTargetId = targetId;
             _currentDestination = hit.position;
             _moveElapsed = 0f;
@@ -168,6 +172,7 @@ namespace NeverBeAlone.NPC
             _activeTargetId = null;
             _moveElapsed = 0f;
             _hasFacingTarget = false;
+            _idleTurnVelocity = 0f;
         }
 
         private void UpdateIdleFacing(float deltaTime)
@@ -175,6 +180,12 @@ namespace NeverBeAlone.NPC
             if (!_hasFacingTarget)
             {
                 _idleTurnVelocity = 0f;
+                return;
+            }
+
+            if (_facingStartDelayTimer > 0f)
+            {
+                _facingStartDelayTimer -= deltaTime;
                 return;
             }
 
@@ -199,7 +210,7 @@ namespace NeverBeAlone.NPC
 
             transform.rotation = Quaternion.Euler(0f, smoothedYaw, 0f);
 
-            if (Mathf.Abs(Mathf.DeltaAngle(smoothedYaw, targetYaw)) <= 1.0f && Mathf.Abs(_idleTurnVelocity) < 5f)
+            if (Mathf.Abs(Mathf.DeltaAngle(smoothedYaw, targetYaw)) <= 0.8f && Mathf.Abs(_idleTurnVelocity) < 4f)
             {
                 transform.rotation = Quaternion.Euler(0f, targetYaw, 0f);
                 _hasFacingTarget = false;
@@ -217,6 +228,7 @@ namespace NeverBeAlone.NPC
 
             _state = MovementState.Failed;
             _hasFacingTarget = false;
+            _idleTurnVelocity = 0f;
             Debug.LogWarning($"[NpcMovement] {errorCode}: {message}");
             OnMovementFailed?.Invoke(failedTarget, $"{errorCode}: {message}");
         }

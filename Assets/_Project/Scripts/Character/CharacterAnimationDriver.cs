@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
+using NeverBeAlone.ActionSystem;
 using NeverBeAlone.AI;
 using NeverBeAlone.AI.Contracts;
 using NeverBeAlone.AI.Dialogue;
@@ -11,8 +12,8 @@ namespace NeverBeAlone.Character
 {
     /// <summary>
     /// Modular Humanoid Animator driver for Anna (Single Responsibility: translates movement,
-    /// hand-hold state, touch reactions, and AI dialogue hooks into Animator parameters).
-    /// Gracefully skips any trigger/layer not present in the assigned AnimatorController.
+    /// predictive arrival deceleration, hand-hold state, touch reactions, and AI dialogue hooks
+    /// into smooth Animator parameters while preventing gesture-vs-walk transition snaps).
     /// </summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Animator))]
@@ -22,6 +23,7 @@ namespace NeverBeAlone.Character
         public const string ParamWalkSpeedMultiplier = "WalkSpeedMultiplier";
         public const string ParamIsSitting = "IsSitting";
         public const string ParamIsHoldingItem = "IsHoldingItem";
+        public const string ParamUseAltIdle = "UseAltIdle";
         public const string ParamTrigShy = "TrigShy";
         public const string ParamTrigBow = "TrigBow";
         public const string ParamTrigWave = "TrigWave";
@@ -33,28 +35,49 @@ namespace NeverBeAlone.Character
         private static readonly int HashWalkSpeedMultiplier = Animator.StringToHash(ParamWalkSpeedMultiplier);
         private static readonly int HashIsSitting = Animator.StringToHash(ParamIsSitting);
         private static readonly int HashIsHoldingItem = Animator.StringToHash(ParamIsHoldingItem);
+        private static readonly int HashUseAltIdle = Animator.StringToHash(ParamUseAltIdle);
         private static readonly int HashTrigShy = Animator.StringToHash(ParamTrigShy);
         private static readonly int HashTrigBow = Animator.StringToHash(ParamTrigBow);
         private static readonly int HashTrigWave = Animator.StringToHash(ParamTrigWave);
         private static readonly int HashTrigHappy = Animator.StringToHash(ParamTrigHappy);
         private static readonly int HashTrigTalk = Animator.StringToHash(ParamTrigTalk);
 
+        private static readonly int[] AllGestureTriggerHashes =
+        {
+            HashTrigShy,
+            HashTrigBow,
+            HashTrigWave,
+            HashTrigHappy,
+            HashTrigTalk
+        };
+
         [Header("Dependencies (Auto-resolved if empty)")]
         [SerializeField] private NavMeshAgent navAgent;
+        [SerializeField] private NpcMovementController movementController;
         [SerializeField] private NpcHandController handController;
         [SerializeField] private DirectInteractionDetector interactionDetector;
         [SerializeField] private DialogueOrchestrator dialogueOrchestrator;
+        [SerializeField] private ActionExecutor actionExecutor;
 
-        [Header("Locomotion Tuning")]
-        [SerializeField, Min(0.2f)] private float walkReferenceSpeed = 1.25f;
-        [SerializeField, Range(0.05f, 0.5f)] private float accelDampTime = 0.10f;
-        [SerializeField, Range(0.05f, 0.6f)] private float decelDampTime = 0.14f;
-        [SerializeField, Min(1f)] private float holdLayerBlendSpeed = 6f;
+        [Header("Locomotion & NavAgent Smoothing")]
+        [SerializeField] private bool enforceSmoothAgentTuning = true;
+        [SerializeField, Min(0.2f)] private float walkReferenceSpeed = 1.20f;
+        [SerializeField, Min(0.5f)] private float smoothAgentAcceleration = 3.2f;
+        [SerializeField, Min(60f)] private float smoothAgentAngularSpeed = 210f;
+        [SerializeField, Range(0.05f, 0.5f)] private float accelDampTime = 0.14f;
+        [SerializeField, Range(0.05f, 0.6f)] private float decelDampTime = 0.18f;
+        [SerializeField, Range(0.15f, 0.8f)] private float predictiveBrakingDistance = 0.42f;
+        [SerializeField, Min(1f)] private float holdLayerBlendSpeed = 5f;
+
+        [Header("Idle Pose Variation")]
+        [SerializeField] private bool enableAltIdleVariation = true;
+        [SerializeField] private Vector2 defaultIdleHoldRange = new Vector2(14f, 22f);
+        [SerializeField] private Vector2 altIdleHoldRange = new Vector2(6f, 11f);
 
         [Header("Gesture & Greeting")]
-        [SerializeField, Min(0.5f)] private float gestureCooldownSeconds = 2.8f;
+        [SerializeField, Min(0.5f)] private float gestureCooldownSeconds = 3.2f;
         [SerializeField] private bool playWelcomeBowOnStart = true;
-        [SerializeField, Min(0.1f)] private float welcomeBowDelaySeconds = 0.6f;
+        [SerializeField, Min(0.1f)] private float welcomeBowDelaySeconds = 0.7f;
 
         private static readonly string[] GreetingPhrases =
         {
@@ -71,8 +94,16 @@ namespace NeverBeAlone.Character
         private readonly HashSet<int> _availableParamHashes = new HashSet<int>();
         private int _holdLayerIndex = -1;
         private float _currentHoldWeight;
+        private float _smoothedSpeed;
+        private float _speedVelocity;
+        private float _smoothedWalkMult = 1f;
+        private float _walkMultVelocity;
         private float _lastGestureTime = -999f;
+        private float _lastMoveEndTime = -999f;
+        private bool _wasMovingLastFrame;
         private bool _isSitting;
+        private bool _useAltIdle;
+        private float _idleSwitchTimer = 16f;
         private RuntimeAnimatorController _cachedController;
 
         public bool IsSitting => _isSitting;
@@ -84,9 +115,11 @@ namespace NeverBeAlone.Character
             if (_animator != null)
             {
                 _animator.applyRootMotion = false;
+                _animator.stabilizeFeet = true;
             }
 
             ResolveDependencies();
+            ApplySmoothNavAgentSettingsIfEnabled();
             CacheAnimatorSchema();
         }
 
@@ -144,17 +177,75 @@ namespace NeverBeAlone.Character
                 return;
             }
 
-            UpdateLocomotionParameter();
+            bool movingNow = IsNavigatingOrMoving();
+            if (movingNow && !_wasMovingLastFrame)
+            {
+                // Clear any pending one-shot triggers the instant locomotion begins so transitions never clash.
+                ResetAllGestureTriggers();
+                SetAltIdle(false);
+            }
+            else if (!movingNow && _wasMovingLastFrame)
+            {
+                _lastMoveEndTime = Time.time;
+                ScheduleNextIdleSwitch(useAlt: false);
+            }
+            _wasMovingLastFrame = movingNow;
+
+            UpdateLocomotionParameter(Time.deltaTime);
+            UpdateIdlePoseVariation(Time.deltaTime, movingNow);
             UpdateHoldingLayer(Time.deltaTime);
         }
 
         public void SetSitting(bool sitting)
         {
             _isSitting = sitting;
+            if (sitting)
+            {
+                ResetAllGestureTriggers();
+                SetAltIdle(false);
+            }
+
             if (HasParameter(HashIsSitting))
             {
                 _animator.SetBool(HashIsSitting, _isSitting);
             }
+        }
+
+        private void UpdateIdlePoseVariation(float deltaTime, bool movingNow)
+        {
+            if (!enableAltIdleVariation || !HasParameter(HashUseAltIdle) || _isSitting || movingNow)
+            {
+                return;
+            }
+
+            _idleSwitchTimer -= deltaTime;
+            if (_idleSwitchTimer <= 0f)
+            {
+                SetAltIdle(!_useAltIdle);
+                ScheduleNextIdleSwitch(_useAltIdle);
+            }
+        }
+
+        private void SetAltIdle(bool useAlt)
+        {
+            if (_useAltIdle == useAlt)
+            {
+                return;
+            }
+
+            _useAltIdle = useAlt;
+            if (HasParameter(HashUseAltIdle))
+            {
+                _animator.SetBool(HashUseAltIdle, _useAltIdle);
+            }
+        }
+
+        private void ScheduleNextIdleSwitch(bool useAlt)
+        {
+            Vector2 range = useAlt ? altIdleHoldRange : defaultIdleHoldRange;
+            float min = Mathf.Max(2f, range.x);
+            float max = Mathf.Max(min, range.y);
+            _idleSwitchTimer = Random.Range(min, max);
         }
 
         public void PlayGreetingBow()
@@ -169,7 +260,7 @@ namespace NeverBeAlone.Character
 
         public void OnDialogueGestureSuggested(string emotion, bool hasPhysicalActions)
         {
-            if (!HasValidController || hasPhysicalActions || _isSitting || IsCurrentlyMoving())
+            if (!CanPlayStandingGesture() || hasPhysicalActions)
             {
                 return;
             }
@@ -194,7 +285,13 @@ namespace NeverBeAlone.Character
 
         public void OnPhysicalActionOutcome(string functionName, bool succeeded)
         {
-            if (!HasValidController || !succeeded || _isSitting || IsCurrentlyMoving())
+            if (!succeeded || !CanPlayStandingGesture())
+            {
+                return;
+            }
+
+            // Do not fire full-body bow if more queued actions are about to move Anna immediately.
+            if (actionExecutor != null && (actionExecutor.IsBusy || actionExecutor.QueuedCount > 0))
             {
                 return;
             }
@@ -205,13 +302,13 @@ namespace NeverBeAlone.Character
             }
             else if (functionName == AiContractConstants.FnEquipItem)
             {
-                TryFireGestureTrigger(HashTrigHappy, fallbackHash: HashTrigShy);
+                TryFireGestureTrigger(HashTrigHappy);
             }
         }
 
         private void TriggerWelcomeBowIfIdle()
         {
-            if (!HasValidController || _isSitting || IsCurrentlyMoving())
+            if (!CanPlayStandingGesture())
             {
                 return;
             }
@@ -221,7 +318,13 @@ namespace NeverBeAlone.Character
 
         private void HandleDialogueTurnCompleted(string finalReply, string emotion, bool isProactive)
         {
-            if (!HasValidController || _isSitting || IsCurrentlyMoving() || string.IsNullOrWhiteSpace(finalReply))
+            if (!CanPlayStandingGesture() || string.IsNullOrWhiteSpace(finalReply))
+            {
+                return;
+            }
+
+            // Skip greeting bow if ActionExecutor is about to walk Anna to a target on this same turn.
+            if (actionExecutor != null && (actionExecutor.IsBusy || actionExecutor.QueuedCount > 0))
             {
                 return;
             }
@@ -239,21 +342,19 @@ namespace NeverBeAlone.Character
 
         private void HandlePlayerTouch(CharacterHitboxZone zone, PlayerInteractionEvent evt)
         {
-            if (!HasValidController || zone == null || _isSitting || IsCurrentlyMoving())
+            if (!CanPlayStandingGesture() || zone == null)
             {
                 return;
             }
 
             bool isSwipe = evt.interactionType == "swipe";
-
-            // Only play full-body Bashful on head-pat (swipe), not on shoulder or casual taps
             if (zone.Zone == TouchZone.Head && isSwipe)
             {
                 TryFireGestureTrigger(HashTrigShy, fallbackHash: HashTrigHappy);
             }
         }
 
-        private void UpdateLocomotionParameter()
+        private void UpdateLocomotionParameter(float deltaTime)
         {
             if (!HasParameter(HashSpeed))
             {
@@ -261,24 +362,45 @@ namespace NeverBeAlone.Character
             }
 
             float worldSpeed = 0f;
-            float targetSpeed = 0f;
+            float targetNormalizedSpeed = 0f;
+
             if (!_isSitting && navAgent != null && navAgent.isOnNavMesh)
             {
                 worldSpeed = navAgent.velocity.magnitude;
-                float refSpeed = navAgent.speed > 0.1f ? navAgent.speed : walkReferenceSpeed;
-                targetSpeed = Mathf.Clamp01(worldSpeed / refSpeed);
+                float refSpeed = Mathf.Max(0.25f, walkReferenceSpeed);
+                targetNormalizedSpeed = Mathf.Clamp01(worldSpeed / refSpeed);
+
+                // Predictive arrival easing: smoothly ramp down Speed in the final 0.42m so Walk -> Idle
+                // cross-fades naturally BEFORE NavMeshAgent snaps to rest.
+                if (navAgent.hasPath && !navAgent.pathPending)
+                {
+                    float distPastStop = Mathf.Max(0f, navAgent.remainingDistance - navAgent.stoppingDistance);
+                    if (distPastStop < predictiveBrakingDistance)
+                    {
+                        float brakeFactor = Mathf.Clamp01(distPastStop / Mathf.Max(0.08f, predictiveBrakingDistance));
+                        targetNormalizedSpeed = Mathf.Min(targetNormalizedSpeed, brakeFactor);
+                    }
+                }
             }
 
-            float currentSpeed = _animator.GetFloat(HashSpeed);
-            float damp = targetSpeed > currentSpeed ? accelDampTime : decelDampTime;
-            _animator.SetFloat(HashSpeed, targetSpeed, damp, Time.deltaTime);
+            float smoothTime = targetNormalizedSpeed > _smoothedSpeed ? accelDampTime : decelDampTime;
+            _smoothedSpeed = Mathf.SmoothDamp(_smoothedSpeed, targetNormalizedSpeed, ref _speedVelocity, smoothTime, Mathf.Infinity, deltaTime);
+            if (_smoothedSpeed < 0.004f && targetNormalizedSpeed <= 0.001f)
+            {
+                _smoothedSpeed = 0f;
+                _speedVelocity = 0f;
+            }
+
+            _animator.SetFloat(HashSpeed, _smoothedSpeed);
 
             if (HasParameter(HashWalkSpeedMultiplier))
             {
-                float walkMult = worldSpeed > 0.05f
-                    ? Mathf.Clamp(worldSpeed / Mathf.Max(0.2f, walkReferenceSpeed), 0.72f, 1.25f)
-                    : 1f;
-                _animator.SetFloat(HashWalkSpeedMultiplier, walkMult, 0.15f, Time.deltaTime);
+                float targetWalkMult = worldSpeed > 0.08f
+                    ? Mathf.Clamp(worldSpeed / Mathf.Max(0.25f, walkReferenceSpeed), 0.78f, 1.18f)
+                    : 0.88f;
+
+                _smoothedWalkMult = Mathf.SmoothDamp(_smoothedWalkMult, targetWalkMult, ref _walkMultVelocity, 0.14f, Mathf.Infinity, deltaTime);
+                _animator.SetFloat(HashWalkSpeedMultiplier, _smoothedWalkMult);
             }
         }
 
@@ -298,9 +420,52 @@ namespace NeverBeAlone.Character
             }
         }
 
-        private bool IsCurrentlyMoving()
+        private bool CanPlayStandingGesture()
         {
-            return navAgent != null && navAgent.isOnNavMesh && navAgent.velocity.sqrMagnitude > 0.02f;
+            if (!HasValidController || _isSitting || IsNavigatingOrMoving())
+            {
+                return false;
+            }
+
+            // Allow Walk -> Idle transition (0.35s) to settle before triggering a standing gesture.
+            if (Time.time - _lastMoveEndTime < 0.35f)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        private bool IsNavigatingOrMoving()
+        {
+            if (movementController != null && movementController.IsMoving)
+            {
+                return true;
+            }
+
+            if (navAgent == null || !navAgent.isOnNavMesh)
+            {
+                return false;
+            }
+
+            return navAgent.pathPending || navAgent.hasPath || navAgent.velocity.sqrMagnitude > 0.015f;
+        }
+
+        private void ResetAllGestureTriggers()
+        {
+            if (_animator == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < AllGestureTriggerHashes.Length; i++)
+            {
+                int hash = AllGestureTriggerHashes[i];
+                if (HasParameter(hash))
+                {
+                    _animator.ResetTrigger(hash);
+                }
+            }
         }
 
         private bool TryFireGestureTrigger(int primaryHash, int fallbackHash = 0)
@@ -310,8 +475,15 @@ namespace NeverBeAlone.Character
                 return false;
             }
 
+            // Avoid interrupting an already blending Base Layer transition with a redundant trigger.
+            if (_animator.IsInTransition(0))
+            {
+                return false;
+            }
+
             if (HasParameter(primaryHash))
             {
+                ResetAllGestureTriggers();
                 _animator.SetTrigger(primaryHash);
                 _lastGestureTime = Time.time;
                 return true;
@@ -319,6 +491,7 @@ namespace NeverBeAlone.Character
 
             if (fallbackHash != 0 && HasParameter(fallbackHash))
             {
+                ResetAllGestureTriggers();
                 _animator.SetTrigger(fallbackHash);
                 _lastGestureTime = Time.time;
                 return true;
@@ -330,6 +503,19 @@ namespace NeverBeAlone.Character
         private bool HasParameter(int hash)
         {
             return _availableParamHashes.Contains(hash);
+        }
+
+        private void ApplySmoothNavAgentSettingsIfEnabled()
+        {
+            if (!enforceSmoothAgentTuning || navAgent == null)
+            {
+                return;
+            }
+
+            navAgent.speed = walkReferenceSpeed;
+            navAgent.acceleration = smoothAgentAcceleration;
+            navAgent.angularSpeed = smoothAgentAngularSpeed;
+            navAgent.autoBraking = true;
         }
 
         private void CacheAnimatorSchema()
@@ -361,9 +547,11 @@ namespace NeverBeAlone.Character
         private void ResolveDependencies()
         {
             if (navAgent == null) navAgent = GetComponent<NavMeshAgent>();
+            if (movementController == null) movementController = GetComponent<NpcMovementController>();
             if (handController == null) handController = GetComponent<NpcHandController>();
             if (interactionDetector == null) interactionDetector = FindAnyObjectByType<DirectInteractionDetector>();
             if (dialogueOrchestrator == null) dialogueOrchestrator = FindAnyObjectByType<DialogueOrchestrator>();
+            if (actionExecutor == null) actionExecutor = FindAnyObjectByType<ActionExecutor>();
         }
     }
 }

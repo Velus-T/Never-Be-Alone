@@ -10,24 +10,102 @@ using NeverBeAlone.Character;
 namespace NeverBeAlone.EditorTools
 {
     /// <summary>
-    /// One-click Editor utility: configures all Mixamo/Humanoid FBX files under Assets/_Project/Animations/,
-    /// generates AnnaAnimatorController.controller (Locomotion BlendTree + Sit chain + Gesture triggers),
-    /// and wires CharacterAnimationDriver onto Anna in the active scene.
+    /// Configures all Mixamo/Humanoid FBX files under Assets/_Project/Animations/,
+    /// rebuilds AnnaAnimatorController.controller IN-PLACE (preserving its asset GUID so scene references never break),
+    /// and auto-upgrades legacy 1D-BlendTree controllers on script reload.
     /// </summary>
     public static class CharacterAnimatorSetupEditor
     {
         private const string AnimationsFolder = "Assets/_Project/Animations";
         private const string ControllerAssetPath = "Assets/_Project/Animations/AnnaAnimatorController.controller";
 
+        [InitializeOnLoadMethod]
+        private static void AutoUpgradeLegacyControllerOnLoad()
+        {
+            EditorApplication.delayCall += () =>
+            {
+                if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating)
+                {
+                    return;
+                }
+
+                AnimatorController existing = AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerAssetPath);
+                if (existing == null)
+                {
+                    return;
+                }
+
+                if (NeedsControllerUpgrade(existing))
+                {
+                    Debug.Log("[CharacterAnimatorSetupEditor] Phát hiện AnnaAnimatorController bản cũ (BlendTree/thiếu WalkSpeedMultiplier), tự động nâng cấp mượt tại chỗ...");
+                    BuildInternal(interactive: false);
+                }
+            };
+        }
+
         [MenuItem("Never Be Alone/Build Anna Animator Controller")]
         public static void BuildAnnaAnimatorController()
         {
+            BuildInternal(interactive: true);
+        }
+
+        private static bool NeedsControllerUpgrade(AnimatorController controller)
+        {
+            bool hasWalkSpeedParam = false;
+            foreach (AnimatorControllerParameter p in controller.parameters)
+            {
+                if (p.name == CharacterAnimationDriver.ParamWalkSpeedMultiplier)
+                {
+                    hasWalkSpeedParam = true;
+                    break;
+                }
+            }
+
+            if (!hasWalkSpeedParam || controller.layers == null || controller.layers.Length == 0)
+            {
+                return true;
+            }
+
+            AnimatorStateMachine sm = controller.layers[0].stateMachine;
+            if (sm == null)
+            {
+                return true;
+            }
+
+            foreach (ChildAnimatorState child in sm.states)
+            {
+                if (child.state != null && child.state.name == "Locomotion")
+                {
+                    return true;
+                }
+
+                if (child.state != null && child.state.name == "Gesture_Shy")
+                {
+                    // Check if Bashful still has legacy 0.78+ exitTime (too long for 12.3s clip)
+                    foreach (AnimatorStateTransition tr in child.state.transitions)
+                    {
+                        if (tr != null && tr.hasExitTime && tr.exitTime > 0.60f)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static void BuildInternal(bool interactive)
+        {
             if (!AssetDatabase.IsValidFolder(AnimationsFolder))
             {
-                EditorUtility.DisplayDialog(
-                    "Thiếu thư mục Animations",
-                    $"Không tìm thấy thư mục '{AnimationsFolder}'. Hãy tạo thư mục và chép file .fbx Mixamo vào trước.",
-                    "OK");
+                if (interactive)
+                {
+                    EditorUtility.DisplayDialog(
+                        "Thiếu thư mục Animations",
+                        $"Không tìm thấy thư mục '{AnimationsFolder}'. Hãy tạo thư mục và chép file .fbx Mixamo vào trước.",
+                        "OK");
+                }
                 return;
             }
 
@@ -36,15 +114,22 @@ namespace NeverBeAlone.EditorTools
 
             if (clipsByName.Count == 0)
             {
-                EditorUtility.DisplayDialog(
-                    "Chưa có file Animation",
-                    $"Không tìm thấy clip .fbx hoặc .anim nào trong '{AnimationsFolder}'.\n\n" +
-                    "Hãy chép các file Mixamo (.fbx) vào thư mục đó rồi chạy lại menu này.",
-                    "OK");
+                if (interactive)
+                {
+                    EditorUtility.DisplayDialog(
+                        "Chưa có file Animation",
+                        $"Không tìm thấy clip .fbx hoặc .anim nào trong '{AnimationsFolder}'.",
+                        "OK");
+                }
                 return;
             }
 
-            AnimationClip idleClip = FindBestClip(clipsByName, "breathing idle", "happy idle", "standing idle", "female idle", "idle");
+            AnimationClip idleClip = FindBestClip(clipsByName, "female standing pose (2)", "female standing pose", "standing pose", "breathing idle", "happy idle", "standing idle", "female idle", "idle");
+            AnimationClip idleAltClip = FindBestClip(clipsByName, "female standing pose (1)");
+            if (idleAltClip == idleClip)
+            {
+                idleAltClip = null;
+            }
             AnimationClip walkClip = FindBestClip(clipsByName, "catwalk walk forward", "walk forward", "walking", "walk");
             AnimationClip standToSitClip = FindBestClip(clipsByName, "stand to sit");
             AnimationClip sitIdleClip = FindBestClip(clipsByName, "female sitting pose", "sitting idle", "sitting pose", "sit idle");
@@ -57,17 +142,17 @@ namespace NeverBeAlone.EditorTools
 
             if (idleClip == null)
             {
-                bool proceedWithoutIdle = EditorUtility.DisplayDialog(
-                    "Chưa tìm thấy clip Idle",
-                    "Chưa thấy clip Idle (ví dụ: Breathing Idle.fbx) trong Assets/_Project/Animations/.\n\n" +
-                    "Bạn nên tải thêm 1 clip 'Breathing Idle' từ Mixamo để dáng đứng của Anna tự nhiên nhất.\n" +
-                    "Vẫn muốn tạo tạm Animator bằng clip đầu tiên tìm thấy không?",
-                    "Vẫn tạo tạm",
-                    "Hủy để tải Idle");
-
-                if (!proceedWithoutIdle)
+                if (interactive)
                 {
-                    return;
+                    bool proceedWithoutIdle = EditorUtility.DisplayDialog(
+                        "Chưa tìm thấy clip Idle",
+                        "Chưa thấy clip Idle trong Assets/_Project/Animations/. Vẫn tạo tạm bằng clip đầu tiên?",
+                        "Vẫn tạo tạm",
+                        "Hủy");
+                    if (!proceedWithoutIdle)
+                    {
+                        return;
+                    }
                 }
 
                 foreach (AnimationClip anyClip in clipsByName.Values)
@@ -77,8 +162,9 @@ namespace NeverBeAlone.EditorTools
                 }
             }
 
-            AnimatorController controller = CreateOrRebuildController(
+            AnimatorController controller = CreateOrRebuildControllerInPlace(
                 idleClip,
+                idleAltClip,
                 walkClip,
                 standToSitClip,
                 sitIdleClip,
@@ -92,22 +178,26 @@ namespace NeverBeAlone.EditorTools
             bool wiredToScene = TryWireControllerToAnnaInScene(controller);
 
             AssetDatabase.SaveAssets();
-            AssetDatabase.Refresh();
+            if (interactive)
+            {
+                AssetDatabase.Refresh();
+            }
 
             string summary =
-                $"Đã cấu hình {configuredCount} file FBX Humanoid và dựng '{ControllerAssetPath}':\n" +
-                $"- Idle: {ClipLabel(idleClip)}\n" +
-                $"- Walk: {ClipLabel(walkClip)}\n" +
+                $"Đã cấu hình {configuredCount} file FBX Humanoid và cập nhật tại chỗ '{ControllerAssetPath}' (giữ nguyên GUID):\n" +
+                $"- Idle (mặc định): {ClipLabel(idleClip)}\n" +
+                $"- Idle_Alt (phụ): {ClipLabel(idleAltClip)}\n" +
+                $"- Walk: {ClipLabel(walkClip)} (Hysteresis + SourceThenDestination)\n" +
                 $"- Sit chain: {ClipLabel(standToSitClip)} → {ClipLabel(sitIdleClip)} → {ClipLabel(sitToStandClip)}\n" +
-                $"- Shy (Bashful): {ClipLabel(shyClip)}\n" +
-                $"- Bow: {ClipLabel(bowClip)}\n" +
-                $"- Wave: {ClipLabel(waveClip)}\n" +
-                $"- Happy: {ClipLabel(happyClip)}\n" +
-                $"- Talk: {ClipLabel(talkClip)}\n" +
-                $"- Gắn vào Anna trong scene: {(wiredToScene ? "Thành công (nhớ bấm Ctrl+S để lưu scene)" : "Không tìm thấy Anna trong scene đang mở")}";
+                $"- Shy (Bashful): {ClipLabel(shyClip)} (exitTime 0.44, fade 0.55s)\n" +
+                $"- Bow: {ClipLabel(bowClip)} (exitTime 0.80, fade 0.45s)\n" +
+                $"- Gắn vào Anna trong scene: {(wiredToScene ? "Thành công" : "Giữ nguyên kết nối GUID sẵn có")}";
 
             Debug.Log("[CharacterAnimatorSetupEditor] " + summary);
-            EditorUtility.DisplayDialog("Build Anna Animator Thành Công", summary, "OK");
+            if (interactive)
+            {
+                EditorUtility.DisplayDialog("Build Anna Animator Thành Công", summary, "OK");
+            }
         }
 
         private static int ConfigureAllFbxImportersInFolder()
@@ -144,6 +234,7 @@ namespace NeverBeAlone.EditorTools
 
                 string fileNameLower = Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
                 bool shouldLoop = ShouldClipLoop(fileNameLower);
+                bool isSittingClip = fileNameLower.Contains("sit");
 
                 ModelImporterClipAnimation[] clips = importer.clipAnimations;
                 if (clips == null || clips.Length == 0)
@@ -156,28 +247,26 @@ namespace NeverBeAlone.EditorTools
                     for (int i = 0; i < clips.Length; i++)
                     {
                         ModelImporterClipAnimation clip = clips[i];
-                        if (clip.loopTime != shouldLoop)
+                        bool targetKeepPosY = isSittingClip;
+                        bool targetFeet = !isSittingClip;
+
+                        if (clip.loopTime != shouldLoop ||
+                            clip.loopPose != shouldLoop ||
+                            !clip.lockRootRotation ||
+                            clip.keepOriginalOrientation ||
+                            !clip.lockRootHeightY ||
+                            clip.keepOriginalPositionY != targetKeepPosY ||
+                            clip.heightFromFeet != targetFeet ||
+                            !clip.lockRootPositionXZ ||
+                            clip.keepOriginalPositionXZ)
                         {
                             clip.loopTime = shouldLoop;
-                            changed = true;
-                        }
-
-                        if (clip.loopPose != shouldLoop)
-                        {
                             clip.loopPose = shouldLoop;
-                            changed = true;
-                        }
-
-                        // Bake Root Transform cleanly: Body Orientation aligns yaw across all Mixamo clips,
-                        // and Feet-based Y prevents vertical hip-pop between clips.
-                        if (!clip.lockRootRotation || clip.keepOriginalOrientation || !clip.lockRootHeightY ||
-                            !clip.lockRootPositionXZ || clip.keepOriginalPositionY || !clip.heightFromFeet)
-                        {
                             clip.lockRootRotation = true;
                             clip.keepOriginalOrientation = false;
                             clip.lockRootHeightY = true;
-                            clip.keepOriginalPositionY = false;
-                            clip.heightFromFeet = true;
+                            clip.keepOriginalPositionY = targetKeepPosY;
+                            clip.heightFromFeet = targetFeet;
                             clip.lockRootPositionXZ = true;
                             clip.keepOriginalPositionXZ = false;
                             changed = true;
@@ -186,7 +275,10 @@ namespace NeverBeAlone.EditorTools
                         clips[i] = clip;
                     }
 
-                    importer.clipAnimations = clips;
+                    if (changed)
+                    {
+                        importer.clipAnimations = clips;
+                    }
                 }
 
                 if (changed)
@@ -206,7 +298,7 @@ namespace NeverBeAlone.EditorTools
                 nameLower.Contains("sit to stand") ||
                 nameLower.Contains("start") ||
                 nameLower.Contains("stop") ||
-                nameLower.Contains("turn 180") ||
+                nameLower.Contains("turn") ||
                 nameLower.Contains("bow") ||
                 nameLower.Contains("bashful") ||
                 nameLower.Contains("waving") ||
@@ -218,6 +310,7 @@ namespace NeverBeAlone.EditorTools
             return nameLower.Contains("idle") ||
                    nameLower.Contains("walk") ||
                    nameLower.Contains("sitting") ||
+                   nameLower.Contains("standing pose") ||
                    nameLower.Contains("talking");
         }
 
@@ -273,14 +366,12 @@ namespace NeverBeAlone.EditorTools
                     string keyLower = kvp.Key.ToLowerInvariant();
                     if (keyLower.Contains(keyword))
                     {
-                        // Avoid matching Walk Start / Walk Stop / Turn 180 when looking for forward walk
                         if (keyword == "walk" &&
                             (keyLower.Contains("start") || keyLower.Contains("stop") || keyLower.Contains("turn")))
                         {
                             continue;
                         }
 
-                        // Avoid matching Stand To Sit / Sit To Stand when looking for sit idle
                         if (keyword.Contains("sit") && !keyword.Contains("stand") && keyLower.Contains("stand"))
                         {
                             continue;
@@ -294,8 +385,9 @@ namespace NeverBeAlone.EditorTools
             return null;
         }
 
-        private static AnimatorController CreateOrRebuildController(
+        private static AnimatorController CreateOrRebuildControllerInPlace(
             AnimationClip idleClip,
+            AnimationClip idleAltClip,
             AnimationClip walkClip,
             AnimationClip standToSitClip,
             AnimationClip sitIdleClip,
@@ -306,90 +398,100 @@ namespace NeverBeAlone.EditorTools
             AnimationClip happyClip,
             AnimationClip talkClip)
         {
-            if (AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerAssetPath) != null)
+            AnimatorController controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerAssetPath);
+            if (controller == null)
             {
-                AssetDatabase.DeleteAsset(ControllerAssetPath);
+                controller = AnimatorController.CreateAnimatorControllerAtPath(ControllerAssetPath);
+            }
+            else
+            {
+                ClearExistingControllerInPlace(controller);
             }
 
-            AnimatorController controller = AnimatorController.CreateAnimatorControllerAtPath(ControllerAssetPath);
-            controller.AddParameter(CharacterAnimationDriver.ParamSpeed, AnimatorControllerParameterType.Float);
-            controller.AddParameter(CharacterAnimationDriver.ParamWalkSpeedMultiplier, AnimatorControllerParameterType.Float);
+            AddFloatParam(controller, CharacterAnimationDriver.ParamSpeed, 0f);
+            AddFloatParam(controller, CharacterAnimationDriver.ParamWalkSpeedMultiplier, 1f);
             controller.AddParameter(CharacterAnimationDriver.ParamIsSitting, AnimatorControllerParameterType.Bool);
             controller.AddParameter(CharacterAnimationDriver.ParamIsHoldingItem, AnimatorControllerParameterType.Bool);
-
-            // Default WalkSpeedMultiplier to 1.0 so Walk plays at normal speed even before first Update
-            AnimatorControllerParameter[] parameters = controller.parameters;
-            for (int i = 0; i < parameters.Length; i++)
-            {
-                if (parameters[i].name == CharacterAnimationDriver.ParamWalkSpeedMultiplier)
-                {
-                    parameters[i].defaultFloat = 1f;
-                    break;
-                }
-            }
-            controller.parameters = parameters;
+            controller.AddParameter(CharacterAnimationDriver.ParamUseAltIdle, AnimatorControllerParameterType.Bool);
 
             AnimatorStateMachine rootSm = controller.layers[0].stateMachine;
 
-            // 1. Dedicated Idle <-> Walk states (avoids Unity 1D BlendTree cycle time-warping between long Idle & short Walk)
+            // 1. Dedicated Idle (Pose 2 default) <-> Walk states + optional Idle_Alt (Pose 1 secondary variation)
             AnimatorState idleState = rootSm.AddState("Idle", new Vector3(0f, 0f, 0f));
             idleState.motion = idleClip;
             idleState.iKOnFeet = true;
             rootSm.defaultState = idleState;
 
-            AnimatorState walkState = rootSm.AddState("Walk", new Vector3(0f, -120f, 0f));
+            AnimatorState walkState = rootSm.AddState("Walk", new Vector3(0f, -130f, 0f));
             walkState.motion = walkClip != null ? walkClip : idleClip;
             walkState.iKOnFeet = true;
             walkState.speedParameterActive = true;
             walkState.speedParameter = CharacterAnimationDriver.ParamWalkSpeedMultiplier;
 
             AnimatorStateTransition idleToWalk = idleState.AddTransition(walkState);
-            idleToWalk.hasExitTime = false;
-            idleToWalk.hasFixedDuration = true;
-            idleToWalk.duration = 0.30f;
-            idleToWalk.interruptionSource = TransitionInterruptionSource.Source;
-            idleToWalk.AddCondition(AnimatorConditionMode.Greater, 0.08f, CharacterAnimationDriver.ParamSpeed);
+            ConfigureSmoothTransition(idleToWalk, duration: 0.28f, hasExitTime: false);
+            idleToWalk.AddCondition(AnimatorConditionMode.Greater, 0.12f, CharacterAnimationDriver.ParamSpeed);
             idleToWalk.AddCondition(AnimatorConditionMode.IfNot, 0f, CharacterAnimationDriver.ParamIsSitting);
 
             AnimatorStateTransition walkToIdle = walkState.AddTransition(idleState);
-            walkToIdle.hasExitTime = false;
-            walkToIdle.hasFixedDuration = true;
-            walkToIdle.duration = 0.40f;
-            walkToIdle.interruptionSource = TransitionInterruptionSource.Source;
-            walkToIdle.AddCondition(AnimatorConditionMode.Less, 0.08f, CharacterAnimationDriver.ParamSpeed);
+            ConfigureSmoothTransition(walkToIdle, duration: 0.38f, hasExitTime: false);
+            walkToIdle.AddCondition(AnimatorConditionMode.Less, 0.055f, CharacterAnimationDriver.ParamSpeed);
+
+            if (idleAltClip != null)
+            {
+                AnimatorState idleAltState = rootSm.AddState("Idle_Alt", new Vector3(-240f, 0f, 0f));
+                idleAltState.motion = idleAltClip;
+                idleAltState.iKOnFeet = true;
+
+                AnimatorStateTransition idleToAlt = idleState.AddTransition(idleAltState);
+                ConfigureSmoothTransition(idleToAlt, duration: 0.55f, hasExitTime: false);
+                idleToAlt.AddCondition(AnimatorConditionMode.If, 0f, CharacterAnimationDriver.ParamUseAltIdle);
+                idleToAlt.AddCondition(AnimatorConditionMode.IfNot, 0f, CharacterAnimationDriver.ParamIsSitting);
+                idleToAlt.AddCondition(AnimatorConditionMode.Less, 0.06f, CharacterAnimationDriver.ParamSpeed);
+
+                AnimatorStateTransition altToIdle = idleAltState.AddTransition(idleState);
+                ConfigureSmoothTransition(altToIdle, duration: 0.55f, hasExitTime: false);
+                altToIdle.AddCondition(AnimatorConditionMode.IfNot, 0f, CharacterAnimationDriver.ParamUseAltIdle);
+
+                AnimatorStateTransition altToWalk = idleAltState.AddTransition(walkState);
+                ConfigureSmoothTransition(altToWalk, duration: 0.28f, hasExitTime: false);
+                altToWalk.AddCondition(AnimatorConditionMode.Greater, 0.12f, CharacterAnimationDriver.ParamSpeed);
+                altToWalk.AddCondition(AnimatorConditionMode.IfNot, 0f, CharacterAnimationDriver.ParamIsSitting);
+
+                AnimatorStateTransition altToSitReturn = idleAltState.AddTransition(idleState);
+                ConfigureSmoothTransition(altToSitReturn, duration: 0.25f, hasExitTime: false);
+                altToSitReturn.AddCondition(AnimatorConditionMode.If, 0f, CharacterAnimationDriver.ParamIsSitting);
+            }
 
             // 2. Sit Chain (Idle -> StandToSit -> SitIdle -> SitToStand -> Idle)
             if (sitIdleClip != null)
             {
-                AnimatorState sitIdleState = rootSm.AddState("SitIdle", new Vector3(480f, 120f, 0f));
+                AnimatorState sitIdleState = rootSm.AddState("SitIdle", new Vector3(500f, 120f, 0f));
                 sitIdleState.motion = sitIdleClip;
-                sitIdleState.iKOnFeet = true;
+                sitIdleState.iKOnFeet = false;
 
                 if (standToSitClip != null)
                 {
                     AnimatorState standToSitState = rootSm.AddState("StandToSit", new Vector3(260f, 120f, 0f));
                     standToSitState.motion = standToSitClip;
-                    standToSitState.iKOnFeet = true;
+                    standToSitState.iKOnFeet = false;
 
                     AnimatorStateTransition toStandToSit = idleState.AddTransition(standToSitState);
-                    toStandToSit.hasExitTime = false;
-                    toStandToSit.hasFixedDuration = true;
-                    toStandToSit.duration = 0.38f;
-                    toStandToSit.interruptionSource = TransitionInterruptionSource.Source;
+                    ConfigureSmoothTransition(toStandToSit, duration: 0.36f, hasExitTime: false);
                     toStandToSit.AddCondition(AnimatorConditionMode.If, 0f, CharacterAnimationDriver.ParamIsSitting);
 
                     AnimatorStateTransition toSitIdle = standToSitState.AddTransition(sitIdleState);
-                    toSitIdle.hasExitTime = true;
-                    toSitIdle.exitTime = 0.82f;
-                    toSitIdle.hasFixedDuration = true;
-                    toSitIdle.duration = 0.35f;
+                    ConfigureSmoothTransition(toSitIdle, duration: 0.36f, hasExitTime: true, exitTime: 0.82f);
+
+                    // Allow aborting StandToSit smoothly if cancelled early
+                    AnimatorStateTransition abortSit = standToSitState.AddTransition(idleState);
+                    ConfigureSmoothTransition(abortSit, duration: 0.35f, hasExitTime: false);
+                    abortSit.AddCondition(AnimatorConditionMode.IfNot, 0f, CharacterAnimationDriver.ParamIsSitting);
                 }
                 else
                 {
                     AnimatorStateTransition toSitIdleDirect = idleState.AddTransition(sitIdleState);
-                    toSitIdleDirect.hasExitTime = false;
-                    toSitIdleDirect.hasFixedDuration = true;
-                    toSitIdleDirect.duration = 0.38f;
+                    ConfigureSmoothTransition(toSitIdleDirect, duration: 0.38f, hasExitTime: false);
                     toSitIdleDirect.AddCondition(AnimatorConditionMode.If, 0f, CharacterAnimationDriver.ParamIsSitting);
                 }
 
@@ -397,39 +499,100 @@ namespace NeverBeAlone.EditorTools
                 {
                     AnimatorState sitToStandState = rootSm.AddState("SitToStand", new Vector3(260f, 220f, 0f));
                     sitToStandState.motion = sitToStandClip;
-                    sitToStandState.iKOnFeet = true;
+                    sitToStandState.iKOnFeet = false;
 
                     AnimatorStateTransition toSitToStand = sitIdleState.AddTransition(sitToStandState);
-                    toSitToStand.hasExitTime = false;
-                    toSitToStand.hasFixedDuration = true;
-                    toSitToStand.duration = 0.32f;
+                    ConfigureSmoothTransition(toSitToStand, duration: 0.32f, hasExitTime: false);
                     toSitToStand.AddCondition(AnimatorConditionMode.IfNot, 0f, CharacterAnimationDriver.ParamIsSitting);
 
                     AnimatorStateTransition backToIdle = sitToStandState.AddTransition(idleState);
-                    backToIdle.hasExitTime = true;
-                    backToIdle.exitTime = 0.80f;
-                    backToIdle.hasFixedDuration = true;
-                    backToIdle.duration = 0.40f;
+                    ConfigureSmoothTransition(backToIdle, duration: 0.40f, hasExitTime: true, exitTime: 0.80f);
+
+                    // Allow transitioning smoothly into Walk near the end of standing up if Anna already started moving
+                    AnimatorStateTransition standIntoWalk = sitToStandState.AddTransition(walkState);
+                    ConfigureSmoothTransition(standIntoWalk, duration: 0.34f, hasExitTime: true, exitTime: 0.72f);
+                    standIntoWalk.AddCondition(AnimatorConditionMode.Greater, 0.12f, CharacterAnimationDriver.ParamSpeed);
                 }
                 else
                 {
                     AnimatorStateTransition backDirect = sitIdleState.AddTransition(idleState);
-                    backDirect.hasExitTime = false;
-                    backDirect.hasFixedDuration = true;
-                    backDirect.duration = 0.38f;
+                    ConfigureSmoothTransition(backDirect, duration: 0.38f, hasExitTime: false);
                     backDirect.AddCondition(AnimatorConditionMode.IfNot, 0f, CharacterAnimationDriver.ParamIsSitting);
                 }
             }
 
-            // 3. One-shot full-body reactions & gestures (generous cross-fades + clean walk/sit interrupts)
-            AddGestureState(controller, rootSm, idleState, walkState, "Gesture_Shy", shyClip, CharacterAnimationDriver.ParamTrigShy, new Vector3(260f, -140f, 0f));
-            AddGestureState(controller, rootSm, idleState, walkState, "Gesture_Bow", bowClip, CharacterAnimationDriver.ParamTrigBow, new Vector3(260f, -70f, 0f));
-            AddGestureState(controller, rootSm, idleState, walkState, "Gesture_Wave", waveClip, CharacterAnimationDriver.ParamTrigWave, new Vector3(480f, -140f, 0f));
-            AddGestureState(controller, rootSm, idleState, walkState, "Gesture_Happy", happyClip, CharacterAnimationDriver.ParamTrigHappy, new Vector3(480f, -70f, 0f));
-            AddGestureState(controller, rootSm, idleState, walkState, "Gesture_Talk", talkClip, CharacterAnimationDriver.ParamTrigTalk, new Vector3(480f, 0f, 0f));
+            // 3. Full-body reactions & gestures (tailored exitTime for long 12.3s Bashful clip vs short 3.0s Bow clip)
+            AddGestureState(controller, rootSm, idleState, walkState, "Gesture_Shy", shyClip, CharacterAnimationDriver.ParamTrigShy, new Vector3(260f, -150f, 0f), enterDur: 0.38f, exitTime: 0.44f, exitDur: 0.55f);
+            AddGestureState(controller, rootSm, idleState, walkState, "Gesture_Bow", bowClip, CharacterAnimationDriver.ParamTrigBow, new Vector3(260f, -75f, 0f), enterDur: 0.32f, exitTime: 0.80f, exitDur: 0.45f);
+            AddGestureState(controller, rootSm, idleState, walkState, "Gesture_Wave", waveClip, CharacterAnimationDriver.ParamTrigWave, new Vector3(490f, -150f, 0f), enterDur: 0.32f, exitTime: 0.80f, exitDur: 0.42f);
+            AddGestureState(controller, rootSm, idleState, walkState, "Gesture_Happy", happyClip, CharacterAnimationDriver.ParamTrigHappy, new Vector3(490f, -75f, 0f), enterDur: 0.34f, exitTime: 0.80f, exitDur: 0.45f);
+            AddGestureState(controller, rootSm, idleState, walkState, "Gesture_Talk", talkClip, CharacterAnimationDriver.ParamTrigTalk, new Vector3(490f, 0f, 0f), enterDur: 0.35f, exitTime: 0.82f, exitDur: 0.45f);
 
             EditorUtility.SetDirty(controller);
             return controller;
+        }
+
+        private static void ClearExistingControllerInPlace(AnimatorController controller)
+        {
+            while (controller.layers.Length > 1)
+            {
+                controller.RemoveLayer(controller.layers.Length - 1);
+            }
+
+            if (controller.layers.Length == 1 && controller.layers[0].stateMachine != null)
+            {
+                AnimatorStateMachine sm = controller.layers[0].stateMachine;
+                ChildAnimatorState[] states = sm.states;
+                for (int i = states.Length - 1; i >= 0; i--)
+                {
+                    if (states[i].state != null)
+                    {
+                        Motion oldMotion = states[i].state.motion;
+                        sm.RemoveState(states[i].state);
+                        if (oldMotion is BlendTree oldBt && AssetDatabase.IsSubAsset(oldBt))
+                        {
+                            UnityEngine.Object.DestroyImmediate(oldBt, allowDestroyingAssets: true);
+                        }
+                    }
+                }
+            }
+
+            AnimatorControllerParameter[] oldParams = controller.parameters;
+            for (int i = oldParams.Length - 1; i >= 0; i--)
+            {
+                controller.RemoveParameter(i);
+            }
+        }
+
+        private static void AddFloatParam(AnimatorController controller, string name, float defaultValue)
+        {
+            AnimatorControllerParameter param = new AnimatorControllerParameter
+            {
+                name = name,
+                type = AnimatorControllerParameterType.Float,
+                defaultFloat = defaultValue
+            };
+            controller.AddParameter(param);
+        }
+
+        private static void ConfigureSmoothTransition(
+            AnimatorStateTransition tr,
+            float duration,
+            bool hasExitTime,
+            float exitTime = 0.85f)
+        {
+            tr.hasExitTime = hasExitTime;
+            if (hasExitTime)
+            {
+                tr.exitTime = exitTime;
+            }
+
+            tr.hasFixedDuration = true;
+            tr.duration = duration;
+            tr.offset = 0f;
+            tr.interruptionSource = TransitionInterruptionSource.SourceThenDestination;
+            tr.orderedInterruption = true;
+            tr.canTransitionToSelf = false;
         }
 
         private static void AddGestureState(
@@ -440,7 +603,10 @@ namespace NeverBeAlone.EditorTools
             string stateName,
             AnimationClip clip,
             string triggerParam,
-            Vector3 nodePos)
+            Vector3 nodePos,
+            float enterDur,
+            float exitTime,
+            float exitDur)
         {
             if (clip == null)
             {
@@ -453,31 +619,20 @@ namespace NeverBeAlone.EditorTools
             gestureState.iKOnFeet = true;
 
             AnimatorStateTransition enter = idleState.AddTransition(gestureState);
-            enter.hasExitTime = false;
-            enter.hasFixedDuration = true;
-            enter.duration = 0.40f;
-            enter.interruptionSource = TransitionInterruptionSource.Source;
+            ConfigureSmoothTransition(enter, duration: enterDur, hasExitTime: false);
             enter.AddCondition(AnimatorConditionMode.If, 0f, triggerParam);
             enter.AddCondition(AnimatorConditionMode.IfNot, 0f, CharacterAnimationDriver.ParamIsSitting);
+            enter.AddCondition(AnimatorConditionMode.Less, 0.06f, CharacterAnimationDriver.ParamSpeed);
 
             AnimatorStateTransition naturalExit = gestureState.AddTransition(idleState);
-            naturalExit.hasExitTime = true;
-            naturalExit.exitTime = 0.78f;
-            naturalExit.hasFixedDuration = true;
-            naturalExit.duration = 0.48f;
-            naturalExit.interruptionSource = TransitionInterruptionSource.Source;
+            ConfigureSmoothTransition(naturalExit, duration: exitDur, hasExitTime: true, exitTime: exitTime);
 
             AnimatorStateTransition moveInterrupt = gestureState.AddTransition(walkState);
-            moveInterrupt.hasExitTime = false;
-            moveInterrupt.hasFixedDuration = true;
-            moveInterrupt.duration = 0.35f;
-            moveInterrupt.interruptionSource = TransitionInterruptionSource.Source;
-            moveInterrupt.AddCondition(AnimatorConditionMode.Greater, 0.12f, CharacterAnimationDriver.ParamSpeed);
+            ConfigureSmoothTransition(moveInterrupt, duration: 0.28f, hasExitTime: false);
+            moveInterrupt.AddCondition(AnimatorConditionMode.Greater, 0.09f, CharacterAnimationDriver.ParamSpeed);
 
             AnimatorStateTransition sitInterrupt = gestureState.AddTransition(idleState);
-            sitInterrupt.hasExitTime = false;
-            sitInterrupt.hasFixedDuration = true;
-            sitInterrupt.duration = 0.30f;
+            ConfigureSmoothTransition(sitInterrupt, duration: 0.30f, hasExitTime: false);
             sitInterrupt.AddCondition(AnimatorConditionMode.If, 0f, CharacterAnimationDriver.ParamIsSitting);
         }
 
@@ -499,14 +654,15 @@ namespace NeverBeAlone.EditorTools
             Undo.RecordObject(animator, "Assign AnnaAnimatorController");
             animator.runtimeAnimatorController = controller;
             animator.applyRootMotion = false;
+            animator.stabilizeFeet = true;
 
             UnityEngine.AI.NavMeshAgent navAgent = annaGo.GetComponent<UnityEngine.AI.NavMeshAgent>();
             if (navAgent != null)
             {
                 Undo.RecordObject(navAgent, "Tune Anna NavMeshAgent For Smooth Walk");
-                navAgent.speed = 1.25f;
-                navAgent.acceleration = 2.6f;
-                navAgent.angularSpeed = 200f;
+                navAgent.speed = 1.20f;
+                navAgent.acceleration = 3.2f;
+                navAgent.angularSpeed = 210f;
                 navAgent.autoBraking = true;
                 EditorUtility.SetDirty(navAgent);
             }
