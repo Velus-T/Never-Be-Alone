@@ -112,3 +112,18 @@ InitTestScene*.unity*
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+# Security, Secrets & Local User Privacy Data (Never commit)
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.keystore
+*.jks
+*credentials*.json
+*secret*.json
+anna_memory.json
+anna_memory.bak.json
+*.bak.json

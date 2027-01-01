@@ -1,0 +1,13 @@
+# Code Owners for Never Be Alone
+# Protects core repository governance, AI safety contracts, and Unity project settings.
+
+*                                           @Velus-T
+/.github/                                   @Velus-T
+/SECURITY.md                                @Velus-T
+/LICENSE                                    @Velus-T
+/ProjectSettings/                           @Velus-T
+/Packages/                                  @Velus-T
+/Assets/_Project/Scripts/AI/                @Velus-T
+/Assets/_Project/Scripts/ActionSystem/      @Velus-T
+/Assets/_Project/Scripts/Memory/            @Velus-T
+/Assets/_Project/Scripts/Editor/            @Velus-T
