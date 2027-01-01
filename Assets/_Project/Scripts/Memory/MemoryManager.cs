@@ -383,14 +383,10 @@ namespace NeverBeAlone.Memory
 
             if (_data.affinity < 85)
             {
-                return sfwOnly
-                    ? "Gắn bó: tình cảm, dịu dàng, hay làm nũng nhẹ nhàng và nhớ kỹ thói quen của anh."
-                    : "Gắn bó: tình cảm, chiều chuộng, nhớ kỹ sở thích của anh; bình thường ấm áp, khi anh chủ động thân mật thì hưởng ứng quyến rũ tự nhiên.";
+                return "Gắn bó: tình cảm, dịu dàng, hay làm nũng nhẹ nhàng và nhớ kỹ thói quen của anh.";
             }
 
-            return sfwOnly
-                ? "Rất thân thiết: quấn quýt, ngọt ngào, luôn quan tâm chăm sóc anh."
-                : "Rất thân thiết: quấn quýt, tin tưởng tuyệt đối; bình thường ngọt ngào ấm áp, khi anh chủ động nói chuyện riêng tư/táo bạo thì chiều theo hết mình.";
+            return "Rất thân thiết: quấn quýt, ngọt ngào, luôn tin tưởng và quan tâm chăm sóc anh.";
         }
 
         public static bool ContainsExplicitAdultKeywords(string text)
@@ -400,19 +396,29 @@ namespace NeverBeAlone.Memory
                 return false;
             }
 
-            string lower = text.ToLowerInvariant();
-            string[] adultMarkers =
+            // Optional local keyword filter file (excluded from Git via *.local.txt)
+            string filterPath = Path.Combine(Application.persistentDataPath, "anna_filter.local.txt");
+            if (!File.Exists(filterPath))
             {
-                "lồn", "cặc", "hột le", "lỗ đít", "đụ", "ịch", "chịch", "xoạc", "bú", "liếm",
-                "nứng", "dâm", "gợi tình", "đồ lót", "quần lót", "áo ngực", "sướng"
-            };
+                return false;
+            }
 
-            foreach (string marker in adultMarkers)
+            try
             {
-                if (lower.Contains(marker))
+                string lower = text.ToLowerInvariant();
+                string[] markers = File.ReadAllLines(filterPath);
+                for (int i = 0; i < markers.Length; i++)
                 {
-                    return true;
+                    string marker = markers[i] != null ? markers[i].Trim().ToLowerInvariant() : string.Empty;
+                    if (marker.Length > 0 && lower.Contains(marker))
+                    {
+                        return true;
+                    }
                 }
+            }
+            catch
+            {
+                return false;
             }
 
             return false;

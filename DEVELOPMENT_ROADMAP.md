@@ -1,6 +1,6 @@
 # Never Be Alone — Tài Liệu Phát Triển Chi Tiết & Lộ Trình
 
-> **Cập nhật lần cuối:** 2027-01-01 (mốc commit hiện tại: `c16d8ba`)
+> **Cập nhật lần cuối:** 2027-01-01 (mốc commit công khai: `b1b8fcb` — đang triển khai Phase 9)
 > **Mục đích tài liệu:** Tổng hợp hiện trạng, phân tích khoảng trống so với các game NPC tương tác / AI companion hiện đại (như *MiSide*, AI desktop companions), và chốt lộ trình triển khai rõ ràng để dễ **xem, chỉnh sửa và đánh dấu tiến độ**.
 
 ---
@@ -18,7 +18,7 @@
   - Ổ cứng: NVMe SSD (`C:`), thư mục project `E:\Never be Alone\My project`
 - **Local AI hiện tại:**
   - Runtime: **Ollama** (`http://localhost:11434/api/chat` + health-check `/api/tags`)
-  - Model: **`richardyoung/qwen3-4b-instruct-2507-abliterated`** (`~2.5 GB`, Q4_K_M, non-thinking instruct, abliterated)
+  - Model: **`anna-qwen3-4b`** (dựa trên `qwen3:4b-instruct`, `~2.5 GB`, Q4_K_M, chạy mượt trong ngân sách `4 GB VRAM`)
   - Ràng buộc đầu ra: **Strict JSON Schema** (`AiContractConstants.DecisionJsonSchema`) bắt buộc `reply`, `emotion` (6 enum), `actions` (6 hàm whitelist MVP) + tùy chọn `memoryNote`, `playerName`
 
 ### Nguyên tắc kiến trúc bắt buộc
@@ -30,30 +30,32 @@
 
 ---
 
-## 2. Hiện Trạng Đã Hoàn Thành (Commit `c16d8ba`)
+## 2. Hiện Trạng Đã Hoàn Thành (`b1b8fcb`)
 
 | Phase | Nội dung chính | Trạng thái |
 | --- | --- | --- |
-| **Phase 1 — Foundation** | URP, UniVRM `0.131.5`, MToon Outline, AI Navigation, `TestRoom` (6×6m, bàn, NavMesh, ánh sáng) | Hoàn thành (`c5d277e`) |
-| **Phase 2 — Character** | Import `Anna.vrm`, `CharacterExpressionController` (auto-blink), `CharacterLookAtController`, `CharacterIdlePose` (idle + procedural walk), 5 trigger hitbox (`Head`, `Left/RightShoulder`, `Left/RightHand`) | Hoàn thành (`31d431d`) |
-| **Phase 3 — Gameplay** | `InteractionTarget`, `TargetRegistry`, `NpcMovementController`, `ItemDefinition`, `WorldItem`, `ItemRegistry`, `PlaceSurface`, `NpcHandController` (kiểm tra tầm với mặt phẳng XZ `1.05m`) | Hoàn thành (`b029e8d`) |
-| **Phase 4 — Equipment** | `SoftClothingBinding`, `EquipmentManager` (hỗ trợ cả `HardAccessory` & `SoftClothing`), `Def_Hat_01` đội/tháo/đặt lên bàn | Hoàn thành (`b7f3f15`) |
-| **Phase 5 — Touch** | `InteractionEventData`, `DirectInteractionDetector` (Input System mouse raycast, `tap`/`swipe`, chặn UI), `CharacterTouchResponder` | Hoàn thành (`3f8f56b`) |
-| **Phase 6 — Local AI & Logic** | Ollama `LocalLlmClient`, `PromptBuilder` động (4 nhóm trạng thái live + metadata hình dáng/chức năng/mức độ), `ActionExecutor` (`EnqueueBatch`, hủy hàng đợi khi lỗi, idempotent `pick_up`), khóa `HeldByPlayer`, `PlayerSurfacePlaceController` (click mặt bàn đặt lại đồ), `Def_Cup_01` | Hoàn thành (`448a190` → `060650a`) |
-| **Phase 7 — HUD, Emotion, Autonomy & Cleanup** | `ModernChatHUD` (uGUI tối gọn + thanh trạng thái live + nút thu gọn), `AiExpressionBridge` (biểu cảm theo AI + tự thả lỏng), Strict JSON Schema + retry 1 lần, `NpcAutonomousController` (tự sinh hoạt nhẹ khi rảnh, nhường lệnh người chơi ngay), xóa `SimpleChatUI`, hết warning `CS0618` | Hoàn thành (`1da3766` → `c16d8ba`) |
+| **Phase 1 — Foundation** | URP, UniVRM `0.131.5`, MToon Outline, AI Navigation, `TestRoom` (6×6m, bàn, NavMesh, ánh sáng) | Hoàn thành |
+| **Phase 2 — Character** | Import VRM 1.0, `CharacterExpressionController` (5 tầng ưu tiên + auto-blink), `CharacterLookAtController`, `CharacterIdlePose`, 5 trigger hitbox (`Head`, `Left/RightShoulder`, `Left/RightHand`) | Hoàn thành |
+| **Phase 3 — Gameplay** | `InteractionTarget`, `TargetRegistry`, `NpcMovementController` (xoay mượt `SmoothDampAngle`), `ItemDefinition`, `WorldItem`, `ItemRegistry`, `PlaceSurface`, `NpcHandController` (tầm với XZ `1.05m`) | Hoàn thành |
+| **Phase 4 — Equipment** | `SoftClothingBinding`, `EquipmentManager` (`HardAccessory` & `SoftClothing`), `Def_Hat_01` đội/tháo/đặt lên bàn | Hoàn thành |
+| **Phase 5 — Touch** | `InteractionEventData`, `DirectInteractionDetector` (Input System mouse raycast, `tap`/`swipe`, chặn UI), `CharacterTouchResponder` | Hoàn thành |
+| **Phase 6 — Local AI & Logic** | Ollama `LocalLlmClient`, `PromptBuilder` động (kèm hỗ trợ file `anna_persona.local.txt` cục bộ ngoài Git), `ActionExecutor` (`EnqueueBatch`, Auto-Approach, khóa `HeldByPlayer`), `PlayerSurfacePlaceController`, `Def_Cup_01` | Hoàn thành |
+| **Phase 7 — HUD, Emotion, Autonomy & Cleanup** | `ModernChatHUD` (uGUI streaming + thanh trạng thái live), `AiExpressionBridge`, Strict JSON Schema, `NpcAutonomousController`, xóa `SimpleChatUI`, hết warning `CS0618` | Hoàn thành |
+| **Phase 8 — Dialogue Pipeline, Memory & Attention** | `DialogueOrchestrator`, `ContextualBarkBank`, `JsonReplyStreamExtractor`, `DialogueOutputValidator`, `PhysicalIntentClassifier`, `ConversationSessionStore`, `MemoryManager` (atomic JSON + affinity), `CharacterAttentionController`, `RoomCameraController`, `InteractionHoverDetector` | Hoàn thành |
+| **Phase 9 — Humanoid Animation & VRM Swap** | 10 clip Mixamo Humanoid, `AnnaAnimatorController` (`Idle` ↔ `Walk` tách riêng + `WalkSpeedMultiplier` + `Bow` + `Bashful` + `Sit` chain), `CharacterAnimationDriver`, công cụ đổi model 1-click `AnnaModelSwapEditor` (`Anna 1.vrm`) | Đang hoàn thiện (còn `SeatSpot` + `sit_on`/`stand_up`) |
 
-### Bản đồ Script hiện tại (`Assets/_Project/Scripts/` — 36 file C#)
-- **AI (7):** `AiContractConstants.cs`, `LocalLlmClient.cs`, `OllamaHealthChecker.cs`, `PromptBuilder.cs`, `WorldEventFeed.cs`, `AiExpressionBridge.cs`, `NpcAutonomousController.cs`
-- **ActionSystem (2):** `ActionModels.cs`, `ActionExecutor.cs` *(có Auto-Approach an toàn & hướng mặt sau di chuyển)*
-- **Character (4):** `CharacterExpressionController.cs` *(4 tầng ưu tiên + cross-fade)*, `CharacterIdlePose.cs`, `CharacterLookAtController.cs`, `CharacterAttentionController.cs` *(ánh nhìn MiSide + micro-saccade + phản ứng cự ly gần)*
+### Bản đồ Script hiện tại (`Assets/_Project/Scripts/` — 48 file C#)
+- **AI & Dialogue (14):** `AiContractConstants.cs`, `LocalLlmClient.cs`, `OllamaHealthChecker.cs`, `PromptBuilder.cs`, `WorldEventFeed.cs`, `AiExpressionBridge.cs`, `NpcAutonomousController.cs`, `Contracts/DialogueModels.cs`, `Contracts/IDialogueHooks.cs`, `Dialogue/DialogueOrchestrator.cs`, `Dialogue/ContextualBarkBank.cs`, `Dialogue/JsonReplyStreamExtractor.cs`, `Validation/DialogueOutputValidator.cs`, `Validation/PhysicalIntentClassifier.cs`
+- **ActionSystem (2):** `ActionModels.cs`, `ActionExecutor.cs`
+- **Character (5):** `CharacterExpressionController.cs` *(5 tầng ưu tiên + sequential fade-out)*, `CharacterIdlePose.cs`, `CharacterLookAtController.cs`, `CharacterAttentionController.cs`, `CharacterAnimationDriver.cs`
 - **Clothing / Equipment (3):** `SoftClothingBinding.cs`, `EquipmentManager.cs`, `EquipmentDebugTester.cs`
-- **Environment (4):** `InteractionTarget.cs`, `PlaceSurface.cs`, `TargetRegistry.cs`, `RoomCameraController.cs` *(xoay/pan/zoom mượt + khóa biên phòng)*
+- **Environment (4):** `InteractionTarget.cs`, `PlaceSurface.cs`, `TargetRegistry.cs`, `RoomCameraController.cs`
 - **Interaction (6):** `CharacterHitboxZone.cs`, `CharacterTouchResponder.cs`, `DirectInteractionDetector.cs`, `InteractionEventData.cs`, `InteractionHoverDetector.cs`, `PlayerSurfacePlaceController.cs`
 - **Items (3):** `ItemDefinition.cs`, `ItemRegistry.cs`, `WorldItem.cs`
-- **Memory (2):** `MemoryData.cs`, `MemoryManager.cs`
+- **Memory (3):** `MemoryData.cs`, `MemoryManager.cs`, `ConversationSessionStore.cs`
 - **NPC (4):** `NpcHandController.cs`, `NpcMovementController.cs`, `NpcHandDebugTester.cs`, `NpcMovementDebugTester.cs`
-- **UI (1):** `ModernChatHUD.cs` *(badge Ollama, bảng Ký ức + Xóa nhớ 2 bước, bật/tắt Chủ động, nút Camera, thẻ gợi ý Hover)*
-- **Editor (1):** `CharacterHitboxSetupEditor.cs` *(tổng 37 file kể cả Editor)*
+- **UI (1):** `ModernChatHUD.cs`
+- **Editor (3):** `CharacterHitboxSetupEditor.cs`, `CharacterAnimatorSetupEditor.cs`, `AnnaModelSwapEditor.cs`
 
 ---
 
@@ -97,7 +99,7 @@
   - [x] Đưa `facts` + `affinity` (kèm hướng dẫn sắc thái quan hệ) + `playerName` + giờ thực + `WorldEventFeed` vào `PromptBuilder.cs`
   - [x] Cho phép AI lưu `memoryNote` (bao gồm cả sở thích cá nhân/riêng tư) và `playerName` qua JSON (giữ nguyên whitelist 6 hàm hành động)
   - [x] Bổ sung ngăn **Ký ức & Xóa nhớ 2 bước**, badge kiểm tra Ollama, công tắc **Chủ động** và hệ thống Core kiểu *MiSide* (`CharacterAttentionController`, `RoomCameraController`, `InteractionHoverDetector`, `ActionExecutor` Auto-Approach, 4 tầng ưu tiên `CharacterExpressionController`)
-  - [ ] Test tắt Play Mode → bật lại xác nhận trọn vòng với `richardyoung/qwen3-4b-instruct-2507-abliterated`
+  - [x] Test tắt Play Mode → bật lại xác nhận trọn vòng với `anna-qwen3-4b`
 - **Tiêu chí hoàn thành:** Tắt mở game lại Anna vẫn nhớ tên bạn, thái độ thay đổi rõ khi `affinity` thấp vs cao, file JSON không bị hỏng nếu tắt đột ngột.
 
 ---
@@ -118,9 +120,9 @@
   - Thêm `SeatSpot.cs` (gắn vào ghế trong phòng, định nghĩa `seatId`, `sitPoint`, `standExitPoint`).
   - Cập nhật `NpcAutonomousController.cs`: khi rảnh biết tự đi ra ghế ngồi nghỉ, thi thoảng đứng dậy đi dạo.
 - **Checklist:**
-  - [ ] Import animation Humanoid & kiểm tra không lỗi retarget với `Anna.vrm`
-  - [ ] Dựng `AnnaAnimatorController` (Base Layer + UpperBody Hold Layer)
-  - [ ] Viết `CharacterAnimationDriver.cs` (tách khỏi logic AI)
+  - [x] Import 10 clip Mixamo Humanoid & cấu hình `Body Orientation` + `Feet` height baking
+  - [x] Dựng `AnnaAnimatorController` (tách `Idle` ↔ `Walk` + `WalkSpeedMultiplier` + `Bow` + `Bashful` + `Sit` chain)
+  - [x] Viết `CharacterAnimationDriver.cs` + công cụ 1-click `CharacterAnimatorSetupEditor.cs` & `AnnaModelSwapEditor.cs` (`Anna 1.vrm`)
   - [ ] Thêm `SeatSpot.cs` + 1 ghế mẫu trong `TestRoom`
   - [ ] Mở rộng `ActionModels`, `ActionExecutor`, `LocalLlmClient` schema, `PromptBuilder` cho `sit_on`/`stand_up`
   - [ ] Test chuỗi: *đang ngồi → bảo đưa cốc → tự đứng dậy → đi bàn → nhặt cốc → đưa cho anh*
