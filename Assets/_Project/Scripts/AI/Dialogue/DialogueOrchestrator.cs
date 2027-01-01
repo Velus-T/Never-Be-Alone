@@ -486,8 +486,30 @@ namespace NeverBeAlone.AI.Dialogue
                 attentionController = FindAnyObjectByType<CharacterAttentionController>();
             }
 
-            _speechHooks = GetComponents<ISpeechSynthesisHook>();
-            _gestureHooks = GetComponents<ICharacterGestureHook>();
+            if (_speechHooks == null || _speechHooks.Length == 0)
+            {
+                _speechHooks = FindSceneHooks<ISpeechSynthesisHook>();
+            }
+
+            if (_gestureHooks == null || _gestureHooks.Length == 0)
+            {
+                _gestureHooks = FindSceneHooks<ICharacterGestureHook>();
+            }
+        }
+
+        private static T[] FindSceneHooks<T>() where T : class
+        {
+            MonoBehaviour[] allBehaviours = FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None);
+            System.Collections.Generic.List<T> found = new System.Collections.Generic.List<T>(4);
+            for (int i = 0; i < allBehaviours.Length; i++)
+            {
+                if (allBehaviours[i] is T hook)
+                {
+                    found.Add(hook);
+                }
+            }
+
+            return found.ToArray();
         }
     }
 }

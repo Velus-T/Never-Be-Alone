@@ -80,7 +80,7 @@ namespace NeverBeAlone.Interaction
             }
 
             bool isSwipe = evt.interactionType == "swipe";
-            float weightBoost = Mathf.Lerp(0.8f, 0.96f, evt.intensity);
+            float weightBoost = Mathf.Lerp(0.62f, 0.78f, evt.intensity);
 
             switch (zone.Zone)
             {
@@ -94,11 +94,12 @@ namespace NeverBeAlone.Interaction
 
                 case TouchZone.LeftShoulder:
                 case TouchZone.RightShoulder:
+                    // Gentle, natural acknowledgement instead of harsh startled/surprised blendshape
                     expressionController.SetLayeredExpression(
                         ExpressionLayer.TouchReaction,
-                        ExpressionPreset.surprised,
-                        0.85f,
-                        defaultReactionDuration);
+                        isSwipe ? ExpressionPreset.relaxed : ExpressionPreset.happy,
+                        isSwipe ? 0.55f : 0.50f,
+                        1.4f);
                     break;
 
                 case TouchZone.LeftHand:
@@ -106,16 +107,16 @@ namespace NeverBeAlone.Interaction
                     expressionController.SetLayeredExpression(
                         ExpressionLayer.TouchReaction,
                         isSwipe ? ExpressionPreset.relaxed : ExpressionPreset.happy,
-                        0.82f,
+                        0.68f,
                         defaultReactionDuration);
                     break;
 
                 default:
                     expressionController.SetLayeredExpression(
                         ExpressionLayer.TouchReaction,
-                        ExpressionPreset.surprised,
-                        0.72f,
-                        defaultReactionDuration);
+                        ExpressionPreset.happy,
+                        0.45f,
+                        1.2f);
                     break;
             }
         }

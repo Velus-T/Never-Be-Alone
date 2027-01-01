@@ -56,7 +56,7 @@ namespace NeverBeAlone.AI.Dialogue
 
         private static readonly string[] ShoulderTouchLines =
         {
-            "Ơ! Anh làm em giật mình nhẹ đó~",
+            "Dạ? Anh gọi em hả~?",
             "Dạ, em quay sang với anh ngay đây~",
             "Anh khều vai em có việc gì nè?"
         };
@@ -116,7 +116,7 @@ namespace NeverBeAlone.AI.Dialogue
 
                 case TouchZone.LeftShoulder:
                 case TouchZone.RightShoulder:
-                    emotion = AiContractConstants.EmotionSurprised;
+                    emotion = AiContractConstants.EmotionHappy;
                     barkText = PickNonRepeating(ShoulderTouchLines);
                     return true;
 

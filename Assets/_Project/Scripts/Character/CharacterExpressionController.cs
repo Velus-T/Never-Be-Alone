@@ -32,8 +32,8 @@ namespace NeverBeAlone.Character
         [SerializeField] private float blinkOpenDuration = 0.12f;
 
         [Header("Expression Transition")]
-        [SerializeField, Min(1f)] private float blendInSpeed = 7.5f;
-        [SerializeField, Min(1f)] private float blendOutSpeed = 5.5f;
+        [SerializeField, Min(1f)] private float blendInSpeed = 8.5f;
+        [SerializeField, Min(1f)] private float blendOutSpeed = 14f;
 
         private struct LayerRequest
         {
@@ -255,19 +255,40 @@ namespace NeverBeAlone.Character
 
         private void UpdateExpressionCrossFade(float deltaTime)
         {
+            // Fade out non-target expressions first so two opposite VRM blendshapes never distort the face together.
+            bool otherExpressionActive = false;
             foreach (ExpressionPreset preset in ManagedEmotionPresets)
             {
-                float target = preset == _resolvedPreset ? _resolvedTargetWeight : 0f;
-                float current = _currentWeights[preset];
-                if (Mathf.Approximately(current, target))
+                if (preset == _resolvedPreset)
                 {
                     continue;
                 }
 
-                float speed = target > current ? blendInSpeed : blendOutSpeed;
-                float next = Mathf.MoveTowards(current, target, speed * deltaTime);
-                _currentWeights[preset] = next;
-                _vrmInstance.Runtime.Expression.SetWeight(_keyCache[preset], next);
+                float current = _currentWeights[preset];
+                if (current > 0.001f)
+                {
+                    float next = Mathf.MoveTowards(current, 0f, blendOutSpeed * deltaTime);
+                    _currentWeights[preset] = next;
+                    _vrmInstance.Runtime.Expression.SetWeight(_keyCache[preset], next);
+                    if (next > 0.12f)
+                    {
+                        otherExpressionActive = true;
+                    }
+                }
+            }
+
+            if (_resolvedPreset == ExpressionPreset.neutral || otherExpressionActive)
+            {
+                return;
+            }
+
+            float targetCurrent = _currentWeights[_resolvedPreset];
+            if (!Mathf.Approximately(targetCurrent, _resolvedTargetWeight))
+            {
+                float speed = _resolvedTargetWeight > targetCurrent ? blendInSpeed : blendOutSpeed;
+                float next = Mathf.MoveTowards(targetCurrent, _resolvedTargetWeight, speed * deltaTime);
+                _currentWeights[_resolvedPreset] = next;
+                _vrmInstance.Runtime.Expression.SetWeight(_keyCache[_resolvedPreset], next);
             }
         }
 

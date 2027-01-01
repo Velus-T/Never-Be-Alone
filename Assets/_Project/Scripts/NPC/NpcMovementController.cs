@@ -23,7 +23,8 @@ namespace NeverBeAlone.NPC
     {
         [SerializeField, Min(0.05f)] private float defaultStoppingDistance = 0.25f;
         [SerializeField, Min(1f)] private float movementTimeoutSeconds = 20f;
-        [SerializeField, Min(60f)] private float idleTurnSpeedDegrees = 300f;
+        [SerializeField, Min(60f)] private float idleTurnSpeedDegrees = 180f;
+        [SerializeField, Range(0.08f, 0.5f)] private float idleTurnSmoothTime = 0.22f;
 
         private NavMeshAgent _agent;
         private MovementState _state = MovementState.Idle;
@@ -34,6 +35,7 @@ namespace NeverBeAlone.NPC
 
         private bool _hasFacingTarget;
         private Vector3 _desiredFacingWorldPoint;
+        private float _idleTurnVelocity;
 
         public MovementState State => _state;
         public string ActiveTargetId => _activeTargetId;
@@ -172,6 +174,7 @@ namespace NeverBeAlone.NPC
         {
             if (!_hasFacingTarget)
             {
+                _idleTurnVelocity = 0f;
                 return;
             }
 
@@ -180,16 +183,27 @@ namespace NeverBeAlone.NPC
             if (flatDir.sqrMagnitude < 0.0025f)
             {
                 _hasFacingTarget = false;
+                _idleTurnVelocity = 0f;
                 return;
             }
 
-            Quaternion targetRot = Quaternion.LookRotation(flatDir.normalized, Vector3.up);
-            transform.rotation = Quaternion.RotateTowards(transform.rotation, targetRot, idleTurnSpeedDegrees * deltaTime);
+            float currentYaw = transform.eulerAngles.y;
+            float targetYaw = Mathf.Atan2(flatDir.x, flatDir.z) * Mathf.Rad2Deg;
+            float smoothedYaw = Mathf.SmoothDampAngle(
+                currentYaw,
+                targetYaw,
+                ref _idleTurnVelocity,
+                idleTurnSmoothTime,
+                idleTurnSpeedDegrees,
+                deltaTime);
 
-            if (Quaternion.Angle(transform.rotation, targetRot) <= 1.2f)
+            transform.rotation = Quaternion.Euler(0f, smoothedYaw, 0f);
+
+            if (Mathf.Abs(Mathf.DeltaAngle(smoothedYaw, targetYaw)) <= 1.0f && Mathf.Abs(_idleTurnVelocity) < 5f)
             {
-                transform.rotation = targetRot;
+                transform.rotation = Quaternion.Euler(0f, targetYaw, 0f);
                 _hasFacingTarget = false;
+                _idleTurnVelocity = 0f;
             }
         }
 
