@@ -24,7 +24,7 @@ namespace NeverBeAlone.Items
         public void RebuildRegistry()
         {
             _items.Clear();
-            WorldItem[] found = FindObjectsByType<WorldItem>(FindObjectsSortMode.None);
+            WorldItem[] found = FindObjectsByType<WorldItem>();
             foreach (WorldItem item in found)
             {
                 Register(item);

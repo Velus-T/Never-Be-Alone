@@ -24,7 +24,7 @@ namespace NeverBeAlone.Environment
         public void RebuildRegistry()
         {
             _targets.Clear();
-            InteractionTarget[] found = FindObjectsByType<InteractionTarget>(FindObjectsSortMode.None);
+            InteractionTarget[] found = FindObjectsByType<InteractionTarget>();
             foreach (InteractionTarget target in found)
             {
                 Register(target);

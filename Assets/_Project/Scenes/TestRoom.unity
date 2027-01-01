@@ -1667,7 +1667,6 @@ GameObject:
   - component: {fileID: 1505922442}
   - component: {fileID: 1505922441}
   - component: {fileID: 1505922440}
-  - component: {fileID: 1505922439}
   - component: {fileID: 1505922443}
   - component: {fileID: 1505922444}
   - component: {fileID: 1505922445}
@@ -1811,21 +1810,6 @@ MonoBehaviour:
   hitboxLayerMask:
     serializedVersion: 2
     m_Bits: 4294967295
---- !u!114 &1505922439
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1505922430}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: ea9ba41831de6504095b09c8673d2190, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.UI.SimpleChatUI
-  llmClient: {fileID: 1505922440}
-  actionExecutor: {fileID: 1505922442}
-  maxVisibleLines: 6
 --- !u!114 &1505922440
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1919,7 +1903,6 @@ MonoBehaviour:
   handController: {fileID: 0}
   maxMessages: 30
   showStatusStrip: 1
-  disableLegacySimpleChatOnStart: 1
 --- !u!114 &1505922445
 MonoBehaviour:
   m_ObjectHideFlags: 0

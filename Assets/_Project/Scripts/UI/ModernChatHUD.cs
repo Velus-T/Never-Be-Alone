@@ -27,7 +27,6 @@ namespace NeverBeAlone.UI
         [Header("Behavior")]
         [SerializeField] private int maxMessages = 30;
         [SerializeField] private bool showStatusStrip = true;
-        [SerializeField] private bool disableLegacySimpleChatOnStart = true;
 
         private readonly List<string> _entries = new List<string>();
         private Font _font;
@@ -57,15 +56,6 @@ namespace NeverBeAlone.UI
         private void Awake()
         {
             ResolveDependencies();
-
-            if (disableLegacySimpleChatOnStart)
-            {
-                SimpleChatUI legacy = GetComponent<SimpleChatUI>();
-                if (legacy != null)
-                {
-                    legacy.enabled = false;
-                }
-            }
 
             _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             EnsureEventSystem();
