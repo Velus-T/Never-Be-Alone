@@ -126,6 +126,38 @@ namespace NeverBeAlone.ActionSystem
             }
         }
 
+        /// <summary>
+        /// Enqueues all commands from a single LLM decision before starting execution,
+        /// so a synchronous failure on step 1 cleanly cancels the remaining chained steps.
+        /// </summary>
+        public void EnqueueBatch(IEnumerable<ActionCommand> commands)
+        {
+            if (commands == null)
+            {
+                return;
+            }
+
+            foreach (ActionCommand command in commands)
+            {
+                if (command == null || string.IsNullOrWhiteSpace(command.functionName))
+                {
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(command.actionId))
+                {
+                    command.actionId = $"action_{Guid.NewGuid().ToString("N").Substring(0, 6)}";
+                }
+
+                _queue.Enqueue(command);
+            }
+
+            if (_activeCommand == null)
+            {
+                TryStartNextCommand();
+            }
+        }
+
         public void CancelAll()
         {
             while (_queue.Count > 0)

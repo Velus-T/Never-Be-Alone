@@ -38,16 +38,16 @@ namespace NeverBeAlone.AI
             sb.AppendLine();
             sb.AppendLine("QUY TẮC BẮT BUỘC:");
             sb.AppendLine("- Trước khi pick_up, put_down hoặc equip_item đồ ở bàn (InWorld), LUÔN gọi move_to(targetId: \"table_main\") trước.");
+            sb.AppendLine("- Khi đưa đồ cho người chơi: gọi thẳng give_to_player(itemId), KHÔNG gọi move_to tới người chơi (chỉ có targetId trong danh sách bên dưới).");
             sb.AppendLine("- KHÔNG BAO GIỜ gọi put_down khi tay NPC đang TRỐNG.");
             sb.AppendLine("- Cốc (cup_01) chỉ cầm/đặt/đưa, KHÔNG thể equip_item. Mũ (hat_01) có thể cầm/đặt/đưa/đội/tháo.");
             sb.AppendLine("- Nếu chỉ trò chuyện, để \"actions\": [].");
             sb.AppendLine();
             sb.AppendLine("VÍ DỤ:");
+            sb.AppendLine("- \"Đưa cốc cho anh\" (cốc InWorld) -> {\"reply\":\"Em lấy cốc đưa anh ngay!\",\"actions\":[{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"pick_up\",\"itemId\":\"cup_01\"},{\"functionName\":\"give_to_player\",\"itemId\":\"cup_01\"}]}");
             sb.AppendLine("- \"Cầm cốc lên\" (cốc InWorld) -> {\"reply\":\"Em lấy cốc ngay!\",\"actions\":[{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"pick_up\",\"itemId\":\"cup_01\"}]}");
             sb.AppendLine("- \"Đưa mũ cho anh\" (mũ InWorld) -> {\"reply\":\"Em lấy mũ cho anh ngay!\",\"actions\":[{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"pick_up\",\"itemId\":\"hat_01\"},{\"functionName\":\"give_to_player\",\"itemId\":\"hat_01\"}]}");
             sb.AppendLine("- \"Đội mũ lên\" (mũ InWorld) -> {\"reply\":\"Em đội mũ ngay nhé!\",\"actions\":[{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"equip_item\",\"itemId\":\"hat_01\"}]}");
-            sb.AppendLine("- \"Đặt lại mũ lên bàn\" (mũ Equipped) -> {\"reply\":\"Em tháo mũ đặt lên bàn đây.\",\"actions\":[{\"functionName\":\"unequip_item\",\"slotOrItemId\":\"hat_01\"},{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"put_down\",\"surfaceId\":\"table_main\"}]}");
-            sb.AppendLine("- \"Đưa mũ cho anh\" (mũ Equipped) -> {\"reply\":\"Để em tháo mũ đưa anh nhé.\",\"actions\":[{\"functionName\":\"unequip_item\",\"slotOrItemId\":\"hat_01\"},{\"functionName\":\"give_to_player\",\"itemId\":\"hat_01\"}]}");
             sb.AppendLine();
             sb.AppendLine("TRẠNG THÁI THẾ GIỚI HIỆN TẠI:");
 
@@ -91,7 +91,15 @@ namespace NeverBeAlone.AI
             }
 
             sb.AppendLine("- Đang ở trên bàn (InWorld): " + (inWorldItems.Count > 0 ? string.Join("; ", inWorldItems) : "không có"));
-            sb.AppendLine("- Đang đội/mặc trên người NPC (Equipped): " + (equippedItems.Count > 0 ? string.Join("; ", equippedItems) : "không có"));
+            if (equippedItems.Count > 0)
+            {
+                sb.AppendLine("- Đang đội/mặc trên người NPC (Equipped): " + string.Join("; ", equippedItems));
+                sb.AppendLine("- NẾU người chơi xin món Equipped: unequip_item(itemId) -> give_to_player(itemId). NẾU bảo đặt lên bàn: unequip_item(itemId) -> move_to(\"table_main\") -> put_down(\"table_main\").");
+            }
+            else
+            {
+                sb.AppendLine("- Đang đội/mặc trên người NPC (Equipped): không có (KHÔNG gọi unequip_item).");
+            }
 
             if (playerHeldItems.Count > 0)
             {

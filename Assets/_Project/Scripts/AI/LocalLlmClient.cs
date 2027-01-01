@@ -123,13 +123,7 @@ namespace NeverBeAlone.AI
 
                 if (decision.actions != null && actionExecutor != null)
                 {
-                    foreach (ActionCommand cmd in decision.actions)
-                    {
-                        if (cmd != null && !string.IsNullOrWhiteSpace(cmd.functionName))
-                        {
-                            actionExecutor.Enqueue(cmd);
-                        }
-                    }
+                    actionExecutor.EnqueueBatch(decision.actions);
                 }
             }
             catch (Exception ex)

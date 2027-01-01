@@ -1669,6 +1669,7 @@ GameObject:
   - component: {fileID: 1505922440}
   - component: {fileID: 1505922439}
   - component: {fileID: 1505922443}
+  - component: {fileID: 1505922444}
   m_Layer: 0
   m_Name: RoomSystems
   m_TagString: Untagged
@@ -1683,7 +1684,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1505922430}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 893612e77f694de40b852198758266c6, type: 3}
   m_Name: 
@@ -1742,7 +1743,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1505922430}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: a4ec2cfd33234644882537cc6d530ad6, type: 3}
   m_Name: 
@@ -1759,7 +1760,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1505922430}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 8e9cb53b0800bb94c8db11c219e06fbd, type: 3}
   m_Name: 
@@ -1898,6 +1899,25 @@ MonoBehaviour:
   surfaceLayerMask:
     serializedVersion: 2
     m_Bits: 4294967295
+--- !u!114 &1505922444
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1505922430}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2d1203ffa69fe2748a1bd680ce678f0d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.UI.ModernChatHUD
+  llmClient: {fileID: 0}
+  actionExecutor: {fileID: 0}
+  itemRegistry: {fileID: 0}
+  handController: {fileID: 0}
+  maxMessages: 30
+  showStatusStrip: 1
+  disableLegacySimpleChatOnStart: 1
 --- !u!1 &1566994389
 GameObject:
   m_ObjectHideFlags: 0
