@@ -649,7 +649,6 @@ namespace NeverBeAlone.Memory
                 "gọi em là anna",
                 "tên em là anna",
                 "chào em",
-                "vừa nứng",
                 "đang cảm thấy"
             };
 
