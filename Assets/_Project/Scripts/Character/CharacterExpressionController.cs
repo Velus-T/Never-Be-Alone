@@ -1,11 +1,25 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UniVRM10;
 
 namespace NeverBeAlone.Character
 {
     /// <summary>
-    /// Manages VRM 1.0 facial expressions and natural automatic blinking.
-    /// Keeps expression logic decoupled from AI and interaction modules.
+    /// Priority layers for facial expression arbitration so touch reactions, AI dialogue emotions,
+    /// thinking attentiveness, autonomous micro-moods, and persistent relationship mood never clash.
+    /// </summary>
+    public enum ExpressionLayer
+    {
+        BaseMood = 0,
+        IdleAutonomy = 1,
+        Thinking = 2,
+        Dialogue = 3,
+        TouchReaction = 4
+    }
+
+    /// <summary>
+    /// Manages VRM 1.0 facial expressions with 5-layer priority arbitration, smooth cross-fading,
+    /// natural automatic blinking, AND an independent Mouth/Viseme channel ready for Phase 10 Lip-sync.
     /// </summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Vrm10Instance))]
@@ -13,21 +27,56 @@ namespace NeverBeAlone.Character
     {
         [Header("Auto Blink")]
         [SerializeField] private bool enableAutoBlink = true;
-        [SerializeField] private Vector2 blinkIntervalRange = new Vector2(2.5f, 5.5f);
+        [SerializeField] private Vector2 blinkIntervalRange = new Vector2(2.4f, 5.4f);
         [SerializeField] private float blinkCloseDuration = 0.08f;
         [SerializeField] private float blinkOpenDuration = 0.12f;
 
         [Header("Expression Transition")]
-        [SerializeField] private float blendSpeed = 8f;
+        [SerializeField, Min(1f)] private float blendInSpeed = 7.5f;
+        [SerializeField, Min(1f)] private float blendOutSpeed = 5.5f;
+
+        private struct LayerRequest
+        {
+            public bool active;
+            public ExpressionPreset preset;
+            public float weight;
+            public bool hasExpiry;
+            public float expireTime;
+        }
+
+        private static readonly ExpressionPreset[] ManagedEmotionPresets =
+        {
+            ExpressionPreset.happy,
+            ExpressionPreset.relaxed,
+            ExpressionPreset.surprised,
+            ExpressionPreset.sad,
+            ExpressionPreset.angry
+        };
+
+        private static readonly ExpressionPreset[] ManagedMouthPresets =
+        {
+            ExpressionPreset.aa,
+            ExpressionPreset.ih,
+            ExpressionPreset.ou,
+            ExpressionPreset.ee,
+            ExpressionPreset.oh
+        };
 
         private Vrm10Instance _vrmInstance;
-        private ExpressionKey _currentExpressionKey = ExpressionKey.Neutral;
-        private float _targetExpressionWeight;
-        private float _currentExpressionWeight;
+        private readonly LayerRequest[] _layers = new LayerRequest[5];
+        private readonly Dictionary<ExpressionPreset, ExpressionKey> _keyCache = new Dictionary<ExpressionPreset, ExpressionKey>();
+        private readonly Dictionary<ExpressionPreset, float> _currentWeights = new Dictionary<ExpressionPreset, float>();
+        private readonly Dictionary<ExpressionPreset, float> _mouthWeights = new Dictionary<ExpressionPreset, float>();
+
+        private ExpressionPreset _resolvedPreset = ExpressionPreset.neutral;
+        private float _resolvedTargetWeight;
 
         private float _blinkTimer;
         private float _blinkPhaseTimer;
         private BlinkState _blinkState = BlinkState.Open;
+
+        public ExpressionPreset ActivePreset => _resolvedPreset;
+        public float ActiveTargetWeight => _resolvedTargetWeight;
 
         private enum BlinkState
         {
@@ -39,6 +88,18 @@ namespace NeverBeAlone.Character
         private void Awake()
         {
             _vrmInstance = GetComponent<Vrm10Instance>();
+            foreach (ExpressionPreset preset in ManagedEmotionPresets)
+            {
+                _keyCache[preset] = ExpressionKey.CreateFromPreset(preset);
+                _currentWeights[preset] = 0f;
+            }
+
+            foreach (ExpressionPreset mouth in ManagedMouthPresets)
+            {
+                _keyCache[mouth] = ExpressionKey.CreateFromPreset(mouth);
+                _mouthWeights[mouth] = 0f;
+            }
+
             ScheduleNextBlink();
         }
 
@@ -49,42 +110,110 @@ namespace NeverBeAlone.Character
                 return;
             }
 
-            UpdateExpressionBlend(Time.deltaTime);
+            ExpireTimedLayers(Time.time);
+            ResolveHighestPriorityLayer();
+            UpdateExpressionCrossFade(Time.deltaTime);
             UpdateAutoBlink(Time.deltaTime);
         }
 
         /// <summary>
-        /// Sets a facial expression smoothly. Pass ExpressionPreset.neutral to return to default.
+        /// Sets an expression on a specific priority layer with an optional auto-expiry duration.
+        /// Pass durationSeconds &lt;= 0 for a persistent layer until explicitly cleared or replaced.
+        /// </summary>
+        public void SetLayeredExpression(
+            ExpressionLayer layer,
+            ExpressionPreset preset,
+            float weight = 1f,
+            float durationSeconds = 0f)
+        {
+            int index = Mathf.Clamp((int)layer, 0, _layers.Length - 1);
+            float clampedWeight = Mathf.Clamp01(weight);
+
+            if (preset == ExpressionPreset.neutral || clampedWeight <= 0.001f)
+            {
+                _layers[index] = default;
+                ResolveHighestPriorityLayer();
+                return;
+            }
+
+            _layers[index] = new LayerRequest
+            {
+                active = true,
+                preset = preset,
+                weight = clampedWeight,
+                hasExpiry = durationSeconds > 0f,
+                expireTime = durationSeconds > 0f ? Time.time + durationSeconds : 0f
+            };
+
+            ResolveHighestPriorityLayer();
+        }
+
+        public void ClearLayer(ExpressionLayer layer)
+        {
+            int index = Mathf.Clamp((int)layer, 0, _layers.Length - 1);
+            _layers[index] = default;
+            ResolveHighestPriorityLayer();
+        }
+
+        /// <summary>
+        /// Backward-compatible entry point (defaults to Dialogue priority layer).
         /// </summary>
         public void SetExpression(ExpressionPreset preset, float weight = 1f)
+        {
+            SetLayeredExpression(ExpressionLayer.Dialogue, preset, weight, 0f);
+        }
+
+        /// <summary>
+        /// Independent Mouth/Viseme channel for Phase 10 VRM Lip-sync (does not disturb eye/brow emotion layers).
+        /// </summary>
+        public void SetMouthVisemeWeight(ExpressionPreset vowelPreset, float weight)
+        {
+            if (_vrmInstance == null || _vrmInstance.Runtime == null || !_mouthWeights.ContainsKey(vowelPreset))
+            {
+                return;
+            }
+
+            float clamped = Mathf.Clamp01(weight);
+            _mouthWeights[vowelPreset] = clamped;
+            _vrmInstance.Runtime.Expression.SetWeight(_keyCache[vowelPreset], clamped);
+        }
+
+        public void ClearMouthVisemes()
         {
             if (_vrmInstance == null || _vrmInstance.Runtime == null)
             {
                 return;
             }
 
-            ExpressionKey newKey = ExpressionKey.CreateFromPreset(preset);
-            if (!newKey.Equals(_currentExpressionKey))
+            foreach (ExpressionPreset mouth in ManagedMouthPresets)
             {
-                _vrmInstance.Runtime.Expression.SetWeight(_currentExpressionKey, 0f);
-                _currentExpressionKey = newKey;
-                _currentExpressionWeight = 0f;
+                _mouthWeights[mouth] = 0f;
+                _vrmInstance.Runtime.Expression.SetWeight(_keyCache[mouth], 0f);
             }
-
-            _targetExpressionWeight = Mathf.Clamp01(weight);
         }
 
         public void ClearExpressions()
         {
+            for (int i = 0; i < _layers.Length; i++)
+            {
+                _layers[i] = default;
+            }
+
+            _resolvedPreset = ExpressionPreset.neutral;
+            _resolvedTargetWeight = 0f;
+
             if (_vrmInstance == null || _vrmInstance.Runtime == null)
             {
                 return;
             }
 
-            _vrmInstance.Runtime.Expression.SetWeight(_currentExpressionKey, 0f);
-            _currentExpressionKey = ExpressionKey.Neutral;
-            _currentExpressionWeight = 0f;
-            _targetExpressionWeight = 0f;
+            foreach (ExpressionPreset preset in ManagedEmotionPresets)
+            {
+                _currentWeights[preset] = 0f;
+                _vrmInstance.Runtime.Expression.SetWeight(_keyCache[preset], 0f);
+            }
+
+            ClearMouthVisemes();
         }
 
         public void SetAutoBlink(bool enabled)
@@ -97,20 +226,49 @@ namespace NeverBeAlone.Character
             }
         }
 
-        private void UpdateExpressionBlend(float deltaTime)
+        private void ExpireTimedLayers(float now)
         {
-            if (Mathf.Approximately(_currentExpressionWeight, _targetExpressionWeight))
+            for (int i = 0; i < _layers.Length; i++)
             {
-                return;
+                if (_layers[i].active && _layers[i].hasExpiry && now >= _layers[i].expireTime)
+                {
+                    _layers[i] = default;
+                }
+            }
+        }
+
+        private void ResolveHighestPriorityLayer()
+        {
+            for (int i = _layers.Length - 1; i >= 0; i--)
+            {
+                if (_layers[i].active && _layers[i].preset != ExpressionPreset.neutral && _layers[i].weight > 0.001f)
+                {
+                    _resolvedPreset = _layers[i].preset;
+                    _resolvedTargetWeight = _layers[i].weight;
+                    return;
+                }
             }
 
-            _currentExpressionWeight = Mathf.MoveTowards(
-                _currentExpressionWeight,
-                _targetExpressionWeight,
-                blendSpeed * deltaTime
-            );
+            _resolvedPreset = ExpressionPreset.neutral;
+            _resolvedTargetWeight = 0f;
+        }
 
-            _vrmInstance.Runtime.Expression.SetWeight(_currentExpressionKey, _currentExpressionWeight);
+        private void UpdateExpressionCrossFade(float deltaTime)
+        {
+            foreach (ExpressionPreset preset in ManagedEmotionPresets)
+            {
+                float target = preset == _resolvedPreset ? _resolvedTargetWeight : 0f;
+                float current = _currentWeights[preset];
+                if (Mathf.Approximately(current, target))
+                {
+                    continue;
+                }
+
+                float speed = target > current ? blendInSpeed : blendOutSpeed;
+                float next = Mathf.MoveTowards(current, target, speed * deltaTime);
+                _currentWeights[preset] = next;
+                _vrmInstance.Runtime.Expression.SetWeight(_keyCache[preset], next);
+            }
         }
 
         private void UpdateAutoBlink(float deltaTime)
@@ -120,11 +278,12 @@ namespace NeverBeAlone.Character
                 return;
             }
 
-            // Pause auto-blink while a strong eye-affecting expression is active.
-            if (_currentExpressionWeight > 0.5f &&
-                (_currentExpressionKey.Preset == ExpressionPreset.happy ||
-                 _currentExpressionKey.Preset == ExpressionPreset.relaxed ||
-                 _currentExpressionKey.Preset == ExpressionPreset.surprised))
+            float eyeBlockingWeight =
+                Mathf.Max(
+                    _currentWeights[ExpressionPreset.happy],
+                    Mathf.Max(_currentWeights[ExpressionPreset.relaxed], _currentWeights[ExpressionPreset.surprised]));
+
+            if (eyeBlockingWeight > 0.48f)
             {
                 _vrmInstance.Runtime.Expression.SetWeight(ExpressionKey.Blink, 0f);
                 _blinkState = BlinkState.Open;

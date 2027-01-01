@@ -1,162 +1,259 @@
 using System;
-using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Networking;
 using NeverBeAlone.ActionSystem;
+using NeverBeAlone.AI.Contracts;
+using NeverBeAlone.AI.Dialogue;
+using NeverBeAlone.AI.Transport;
 using NeverBeAlone.Interaction;
+using NeverBeAlone.Memory;
 
 namespace NeverBeAlone.AI
 {
     /// <summary>
-    /// Async localhost client connecting Unity to Ollama (/api/chat) without blocking the Main Thread.
-    /// Parses strict JSON responses and routes valid commands to ActionExecutor.
+    /// Focused localhost Ollama HTTP/NDJSON streaming transport client (/api/chat).
+    /// Losslessly decodes UTF-8 Vietnamese chunks via System.Text.Decoder, feeds JsonReplyStreamExtractor
+    /// for sub-200ms early emotion & live reply streaming, and supports instant CancellationToken abort.
+    /// Retains lightweight facade methods delegating to DialogueOrchestrator for full scene compatibility.
     /// </summary>
     [DisallowMultipleComponent]
     public class LocalLlmClient : MonoBehaviour
     {
         [Header("Ollama Settings")]
         [SerializeField] private string endpointUrl = "http://localhost:11434/api/chat";
-        [SerializeField] private string modelName = "richardyoung/qwen2.5-3b-instruct-abliterated";
+        [SerializeField] private string modelName = "anna-qwen3-4b";
         [SerializeField, Min(5)] private int timeoutSeconds = 45;
-        [SerializeField, Range(0f, 1.5f)] private float temperature = 0.4f;
+        [SerializeField, Range(0f, 1.5f)] private float temperature = 0.30f;
+        [SerializeField] private int contextWindowTokens = 4096;
+        [SerializeField] private bool useStreaming = true;
 
-        [Header("Dependencies")]
+        [Header("Legacy Inspector Wiring (Auto-bridged to DialogueOrchestrator)")]
         [SerializeField] private PromptBuilder promptBuilder;
         [SerializeField] private ActionExecutor actionExecutor;
         [SerializeField] private DirectInteractionDetector interactionDetector;
         [SerializeField] private PlayerSurfacePlaceController surfacePlaceController;
+        [SerializeField] private MemoryManager memoryManager;
+        [SerializeField] private WorldEventFeed eventFeed;
+        [SerializeField] private OllamaHealthChecker healthChecker;
+        [SerializeField] private DialogueOrchestrator orchestrator;
 
-        [Header("Memory")]
+        [Header("Legacy Settings")]
         [SerializeField, Min(2)] private int maxHistoryMessages = 8;
+        [SerializeField] private bool enablePronounPriming = true;
 
-        private readonly List<OllamaMessage> _history = new List<OllamaMessage>();
-        private string _lastActionSummary = string.Empty;
-        private string _lastTouchSummary = string.Empty;
         private bool _isRequestInFlight;
 
-        public bool IsRequestInFlight => _isRequestInFlight;
+        public bool IsRequestInFlight => _isRequestInFlight || (orchestrator != null && orchestrator.IsTurnActive);
         public string ModelName => modelName;
+        public string EndpointUrl => endpointUrl;
+        public float Temperature => temperature;
+        public bool EnablePronounPriming => enablePronounPriming;
+        public int MaxHistoryMessages => maxHistoryMessages;
+        public WorldEventFeed EventFeed => eventFeed;
+        public OllamaHealthChecker HealthChecker => healthChecker;
+        public DialogueOrchestrator Orchestrator => orchestrator;
 
         public event Action<string> OnReplyReceived;
+        public event Action<string> OnProactiveReplyReceived;
         public event Action<string> OnEmotionReceived;
         public event Action<string> OnError;
 
-        private void OnEnable()
+        private void Awake()
         {
-            if (actionExecutor != null)
-            {
-                actionExecutor.OnActionCompleted += HandleActionCompleted;
-            }
+            ResolveDependencies();
+        }
 
-            if (interactionDetector != null)
+        public void SetModelName(string newModelName)
+        {
+            if (!string.IsNullOrWhiteSpace(newModelName))
             {
-                interactionDetector.OnInteractionDetected += HandlePlayerTouch;
-            }
-
-            if (surfacePlaceController != null)
-            {
-                surfacePlaceController.OnPlayerPlacedItem += HandlePlayerPlacedItem;
+                modelName = newModelName.Trim();
             }
         }
 
-        private void OnDisable()
+        /// <summary>
+        /// Facade entry point preserved for callers sending player chat messages.
+        /// </summary>
+        public void SendPlayerMessage(string userText)
         {
-            if (actionExecutor != null)
+            ResolveDependencies();
+            if (orchestrator != null)
             {
-                actionExecutor.OnActionCompleted -= HandleActionCompleted;
-            }
-
-            if (interactionDetector != null)
-            {
-                interactionDetector.OnInteractionDetected -= HandlePlayerTouch;
-            }
-
-            if (surfacePlaceController != null)
-            {
-                surfacePlaceController.OnPlayerPlacedItem -= HandlePlayerPlacedItem;
+                orchestrator.SubmitPlayerMessage(userText);
             }
         }
 
-        public async void SendPlayerMessage(string userText)
+        /// <summary>
+        /// Facade entry point preserved for callers requesting proactive remarks.
+        /// </summary>
+        public void SendProactiveCue(string situationDescription)
         {
-            if (string.IsNullOrWhiteSpace(userText))
+            ResolveDependencies();
+            if (orchestrator != null)
             {
-                return;
+                orchestrator.RequestProactiveTurn(DialogueStimulusKind.IdleCheckIn, situationDescription);
+            }
+        }
+
+        internal void NotifyReplyCompleted(string reply, bool isProactive)
+        {
+            if (isProactive)
+            {
+                OnProactiveReplyReceived?.Invoke(reply);
             }
 
-            if (_isRequestInFlight)
+            OnReplyReceived?.Invoke(reply);
+        }
+
+        internal void NotifyEmotionCompleted(string emotion)
+        {
+            if (!string.IsNullOrWhiteSpace(emotion))
             {
-                OnError?.Invoke("Anna đang suy nghĩ câu trước, chờ chút nhé.");
-                return;
+                OnEmotionReceived?.Invoke(emotion);
+            }
+        }
+
+        internal void NotifyError(string errorMessage)
+        {
+            if (!string.IsNullOrWhiteSpace(errorMessage))
+            {
+                OnError?.Invoke(errorMessage);
+            }
+        }
+
+        /// <summary>
+        /// Executes a single Ollama /api/chat completion using NDJSON streaming (or non-streaming fallback),
+        /// emitting early emotion, live reply progress, and clause events on the Unity Main Thread.
+        /// </summary>
+        public async Task<CausalLlmPayload> StreamChatCompletionAsync(
+            OllamaMessageDto[] messages,
+            float overrideTemperature,
+            Action<string> onEarlyEmotion,
+            Action<string, string> onReplyProgress,
+            Action<string> onSpeechClause,
+            CancellationToken cancellationToken)
+        {
+            if (messages == null || messages.Length == 0)
+            {
+                throw new ArgumentException("Danh sách messages gửi Ollama bị rỗng.");
             }
 
             _isRequestInFlight = true;
             try
             {
-                string responseJson = await SendChatRequestAsync(userText.Trim());
-                if (string.IsNullOrWhiteSpace(responseJson))
+                OllamaChatRequest payload = new OllamaChatRequest
                 {
-                    OnError?.Invoke("Không nhận được phản hồi từ Local LLM (kiểm tra Ollama đang chạy chưa).");
-                    return;
-                }
-
-                OllamaChatResponse ollamaResp = JsonUtility.FromJson<OllamaChatResponse>(responseJson);
-                string assistantContent = ollamaResp?.message?.content;
-                if (string.IsNullOrWhiteSpace(assistantContent))
-                {
-                    OnError?.Invoke("Phản hồi từ Ollama bị rỗng.");
-                    return;
-                }
-
-                Debug.Log($"[LocalLlmClient] Raw JSON: {assistantContent}");
-
-                LlmDecisionPayload decision = ParseDecision(assistantContent);
-                string replyText = decision.reply != null ? decision.reply.Trim() : string.Empty;
-                if (string.IsNullOrWhiteSpace(replyText))
-                {
-                    Debug.LogWarning($"[LocalLlmClient] JSON thiếu 'reply', tự thử lại với temperature thấp: {assistantContent}");
-                    string retryJson = await SendChatRequestAsync(userText.Trim(), 0.15f);
-                    if (!string.IsNullOrWhiteSpace(retryJson))
+                    model = modelName,
+                    messages = messages,
+                    stream = useStreaming,
+                    format = "json",
+                    options = new OllamaOptions
                     {
-                        OllamaChatResponse retryResp = JsonUtility.FromJson<OllamaChatResponse>(retryJson);
-                        string retryContent = retryResp?.message?.content;
-                        if (!string.IsNullOrWhiteSpace(retryContent))
+                        temperature = overrideTemperature >= 0f ? overrideTemperature : temperature,
+                        top_p = 0.85f,
+                        top_k = 30,
+                        repeat_penalty = 1.08f,
+                        num_ctx = Mathf.Clamp(contextWindowTokens, 2048, 8192)
+                    }
+                };
+
+                string bodyJson = JsonUtility.ToJson(payload)
+                    .Replace("\"format\":\"json\"", "\"format\":" + AiContractConstants.DecisionJsonSchema);
+                byte[] bodyBytes = Encoding.UTF8.GetBytes(bodyJson);
+
+                JsonReplyStreamExtractor extractor = new JsonReplyStreamExtractor();
+                if (onEarlyEmotion != null) extractor.OnEarlyEmotionDetected += onEarlyEmotion;
+                if (onReplyProgress != null) extractor.OnReplyProgress += onReplyProgress;
+                if (onSpeechClause != null) extractor.OnSpeechClauseReady += onSpeechClause;
+
+                using (UnityWebRequest request = new UnityWebRequest(endpointUrl, "POST"))
+                {
+                    request.uploadHandler = new UploadHandlerRaw(bodyBytes);
+                    request.SetRequestHeader("Content-Type", "application/json; charset=utf-8");
+                    request.timeout = timeoutSeconds;
+
+                    if (useStreaming)
+                    {
+                        NdjsonStreamingDownloadHandler streamHandler = new NdjsonStreamingDownloadHandler(ndjsonLine =>
                         {
-                            Debug.Log($"[LocalLlmClient] Retry Raw JSON: {retryContent}");
-                            decision = ParseDecision(retryContent);
-                            replyText = decision.reply != null ? decision.reply.Trim() : string.Empty;
+                            if (string.IsNullOrWhiteSpace(ndjsonLine))
+                            {
+                                return;
+                            }
+
+                            OllamaChatResponse chunkResp = JsonUtility.FromJson<OllamaChatResponse>(ndjsonLine);
+                            string tokenDelta = chunkResp?.message?.content;
+                            if (!string.IsNullOrEmpty(tokenDelta))
+                            {
+                                extractor.FeedTokenChunk(tokenDelta);
+                            }
+                        });
+                        request.downloadHandler = streamHandler;
+
+                        UnityWebRequestAsyncOperation op = request.SendWebRequest();
+                        while (!op.isDone)
+                        {
+                            if (cancellationToken.IsCancellationRequested)
+                            {
+                                request.Abort();
+                                cancellationToken.ThrowIfCancellationRequested();
+                            }
+
+                            streamHandler.DrainLinesOnMainThread();
+                            await Task.Yield();
+                        }
+
+                        streamHandler.FlushFinalAndDrainOnMainThread();
+                    }
+                    else
+                    {
+                        request.downloadHandler = new DownloadHandlerBuffer();
+                        UnityWebRequestAsyncOperation op = request.SendWebRequest();
+                        while (!op.isDone)
+                        {
+                            if (cancellationToken.IsCancellationRequested)
+                            {
+                                request.Abort();
+                                cancellationToken.ThrowIfCancellationRequested();
+                            }
+
+                            await Task.Yield();
+                        }
+
+                        if (request.result == UnityWebRequest.Result.Success)
+                        {
+                            OllamaChatResponse fullResp = JsonUtility.FromJson<OllamaChatResponse>(request.downloadHandler.text);
+                            string content = fullResp?.message?.content;
+                            if (!string.IsNullOrEmpty(content))
+                            {
+                                extractor.FeedTokenChunk(content);
+                            }
                         }
                     }
-                }
 
-                if (string.IsNullOrWhiteSpace(replyText))
-                {
-                    OnError?.Invoke("Anna chưa trả lời kịp (JSON rỗng), anh gửi lại nhé.");
-                    return;
-                }
+                    cancellationToken.ThrowIfCancellationRequested();
 
-                AppendHistory("user", userText.Trim());
-                AppendHistory("assistant", replyText);
+                    if (request.result != UnityWebRequest.Result.Success)
+                    {
+                        throw new Exception(string.IsNullOrEmpty(request.error)
+                            ? "Không kết nối được localhost:11434"
+                            : request.error);
+                    }
 
-                OnReplyReceived?.Invoke(replyText);
-                if (!string.IsNullOrWhiteSpace(decision.emotion))
-                {
-                    OnEmotionReceived?.Invoke(decision.emotion);
-                }
+                    extractor.FlushRemainingClause();
+                    string rawContent = extractor.AccumulatedRawJson;
+                    Debug.Log($"[LocalLlmClient] Streamed JSON: {rawContent}");
 
-                if (decision.actions != null && decision.actions.Length > 0 && actionExecutor != null)
-                {
-                    // Player commands always preempt any ongoing idle/autonomous actions.
-                    actionExecutor.CancelAll();
-                    actionExecutor.EnqueueBatch(decision.actions);
+                    if (healthChecker != null)
+                    {
+                        healthChecker.MarkVerifiedOnline();
+                    }
+
+                    return ParseCausalPayload(rawContent, extractor.CurrentReplyText, extractor.DetectedEmotion);
                 }
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[LocalLlmClient] Lỗi gọi Ollama: {ex.Message}");
-                OnError?.Invoke($"Lỗi kết nối Ollama: {ex.Message}");
             }
             finally
             {
@@ -164,77 +261,46 @@ namespace NeverBeAlone.AI
             }
         }
 
-        private const string DecisionJsonSchema =
-            "{\"type\":\"object\",\"required\":[\"reply\",\"emotion\",\"actions\"],\"properties\":{" +
-            "\"reply\":{\"type\":\"string\",\"minLength\":1}," +
-            "\"emotion\":{\"type\":\"string\",\"enum\":[\"neutral\",\"happy\",\"relaxed\",\"surprised\",\"sad\",\"angry\"]}," +
-            "\"actions\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"required\":[\"functionName\"],\"properties\":{" +
-            "\"functionName\":{\"type\":\"string\",\"enum\":[\"move_to\",\"pick_up\",\"put_down\",\"give_to_player\",\"equip_item\",\"unequip_item\"]}," +
-            "\"targetId\":{\"type\":\"string\"}," +
-            "\"itemId\":{\"type\":\"string\"}," +
-            "\"surfaceId\":{\"type\":\"string\"}," +
-            "\"slotOrItemId\":{\"type\":\"string\"}" +
-            "}}}}}";
-
-        private async Task<string> SendChatRequestAsync(string userText, float overrideTemperature = -1f)
+        private static CausalLlmPayload ParseCausalPayload(string rawJson, string fallbackReply, string fallbackEmotion)
         {
-            List<OllamaMessage> messages = new List<OllamaMessage>();
-
-            string systemPrompt = promptBuilder != null
-                ? promptBuilder.BuildSystemPrompt(_lastActionSummary, _lastTouchSummary)
-                : "Trả lời ngắn gọn bằng JSON {\"reply\":\"...\",\"emotion\":\"neutral\",\"actions\":[]}.";
-
-            messages.Add(new OllamaMessage { role = "system", content = systemPrompt });
-            messages.AddRange(_history);
-            messages.Add(new OllamaMessage { role = "user", content = userText });
-
-            OllamaChatRequest payload = new OllamaChatRequest
+            if (string.IsNullOrWhiteSpace(rawJson))
             {
-                model = modelName,
-                messages = messages.ToArray(),
-                stream = false,
-                format = "json",
-                options = new OllamaOptions { temperature = overrideTemperature >= 0f ? overrideTemperature : temperature }
-            };
-
-            string bodyJson = JsonUtility.ToJson(payload)
-                .Replace("\"format\":\"json\"", "\"format\":" + DecisionJsonSchema);
-            byte[] bodyBytes = Encoding.UTF8.GetBytes(bodyJson);
-
-            using (UnityWebRequest request = new UnityWebRequest(endpointUrl, "POST"))
-            {
-                request.uploadHandler = new UploadHandlerRaw(bodyBytes);
-                request.downloadHandler = new DownloadHandlerBuffer();
-                request.SetRequestHeader("Content-Type", "application/json");
-                request.timeout = timeoutSeconds;
-
-                UnityWebRequestAsyncOperation op = request.SendWebRequest();
-                while (!op.isDone)
+                return new CausalLlmPayload
                 {
-                    await Task.Yield();
-                }
-
-                if (request.result != UnityWebRequest.Result.Success)
-                {
-                    throw new Exception(string.IsNullOrEmpty(request.error) ? "Không kết nối được localhost:11434" : request.error);
-                }
-
-                return request.downloadHandler.text;
+                    reply = fallbackReply ?? string.Empty,
+                    emotion = fallbackEmotion ?? AiContractConstants.EmotionNeutral
+                };
             }
-        }
 
-        private static LlmDecisionPayload ParseDecision(string rawContent)
-        {
             try
             {
-                string cleaned = ExtractJsonObject(rawContent);
-                LlmDecisionPayload parsed = JsonUtility.FromJson<LlmDecisionPayload>(cleaned);
-                return parsed ?? new LlmDecisionPayload { reply = rawContent };
+                string cleaned = ExtractJsonObject(rawJson);
+                CausalLlmPayload parsed = JsonUtility.FromJson<CausalLlmPayload>(cleaned);
+                if (parsed != null)
+                {
+                    if (string.IsNullOrWhiteSpace(parsed.reply) && !string.IsNullOrWhiteSpace(fallbackReply))
+                    {
+                        parsed.reply = fallbackReply;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(parsed.emotion) && !string.IsNullOrWhiteSpace(fallbackEmotion))
+                    {
+                        parsed.emotion = fallbackEmotion;
+                    }
+
+                    return parsed;
+                }
             }
-            catch
+            catch (Exception ex)
             {
-                return new LlmDecisionPayload { reply = rawContent };
+                Debug.LogWarning($"[LocalLlmClient] ParseCausalPayload fallback: {ex.Message}");
             }
+
+            return new CausalLlmPayload
+            {
+                reply = !string.IsNullOrWhiteSpace(fallbackReply) ? fallbackReply : rawJson,
+                emotion = !string.IsNullOrWhiteSpace(fallbackEmotion) ? fallbackEmotion : AiContractConstants.EmotionNeutral
+            };
         }
 
         private static string ExtractJsonObject(string input)
@@ -245,45 +311,160 @@ namespace NeverBeAlone.AI
             {
                 return input.Substring(start, end - start + 1);
             }
+
             return input;
         }
 
-        private void AppendHistory(string role, string content)
+        private void ResolveDependencies()
         {
-            _history.Add(new OllamaMessage { role = role, content = content });
-            while (_history.Count > maxHistoryMessages)
+            if (promptBuilder == null) promptBuilder = GetComponent<PromptBuilder>();
+            if (actionExecutor == null) actionExecutor = GetComponent<ActionExecutor>();
+            if (interactionDetector == null) interactionDetector = GetComponent<DirectInteractionDetector>();
+            if (surfacePlaceController == null) surfacePlaceController = GetComponent<PlayerSurfacePlaceController>();
+            if (memoryManager == null) memoryManager = GetComponent<MemoryManager>();
+
+            if (eventFeed == null)
             {
-                _history.RemoveAt(0);
+                eventFeed = GetComponent<WorldEventFeed>();
+                if (eventFeed == null) eventFeed = gameObject.AddComponent<WorldEventFeed>();
+            }
+
+            if (healthChecker == null)
+            {
+                healthChecker = GetComponent<OllamaHealthChecker>();
+                if (healthChecker == null) healthChecker = gameObject.AddComponent<OllamaHealthChecker>();
+            }
+
+            if (orchestrator == null)
+            {
+                orchestrator = GetComponent<DialogueOrchestrator>();
+                if (orchestrator == null) orchestrator = gameObject.AddComponent<DialogueOrchestrator>();
             }
         }
 
-        private void HandleActionCompleted(ActionResult result)
+        /// <summary>
+        /// Thread-safe UTF-8 stateful NDJSON download handler.
+        /// Buffers split multi-byte UTF-8 sequences across TCP packets using System.Text.Decoder
+        /// and marshals complete newline-delimited JSON objects cleanly onto the Main Thread.
+        /// </summary>
+        private sealed class NdjsonStreamingDownloadHandler : DownloadHandlerScript
         {
-            _lastActionSummary = result.status == ActionStatus.Completed.ToString()
-                ? $"{result.functionName} thành công: {result.result}"
-                : $"{result.functionName} thất bại ({result.errorCode}): {result.message}";
-        }
+            private readonly Action<string> _onLineMainThread;
+            private readonly Decoder _utf8Decoder = Encoding.UTF8.GetDecoder();
+            private readonly StringBuilder _lineBuffer = new StringBuilder(512);
+            private readonly System.Collections.Generic.Queue<string> _completedLines =
+                new System.Collections.Generic.Queue<string>();
+            private readonly object _lock = new object();
+            private char[] _charScratch = new char[2048];
 
-        private void HandlePlayerTouch(CharacterHitboxZone zone, PlayerInteractionEvent evt)
-        {
-            _lastTouchSummary = $"Người chơi vừa {evt.interactionType} vào {evt.targetZone} (mức độ {evt.intensity:F2}).";
-        }
-
-        private void HandlePlayerPlacedItem(NeverBeAlone.Items.WorldItem item, NeverBeAlone.Environment.PlaceSurface surface)
-        {
-            if (item == null || surface == null)
+            public NdjsonStreamingDownloadHandler(Action<string> onLineMainThread)
+                : base(new byte[4096])
             {
-                return;
+                _onLineMainThread = onLineMainThread;
             }
 
-            _lastActionSummary = $"Người chơi vừa tự đặt '{item.ItemId}' ({item.DisplayName}) lại lên '{surface.SurfaceId}'.";
+            protected override bool ReceiveData(byte[] data, int dataLength)
+            {
+                if (data == null || dataLength <= 0)
+                {
+                    return true;
+                }
+
+                lock (_lock)
+                {
+                    int maxChars = Encoding.UTF8.GetMaxCharCount(dataLength) + 4;
+                    if (_charScratch.Length < maxChars)
+                    {
+                        _charScratch = new char[maxChars];
+                    }
+
+                    int charCount = _utf8Decoder.GetChars(data, 0, dataLength, _charScratch, 0, flush: false);
+                    AppendCharsLocked(_charScratch, charCount);
+                }
+
+                return true;
+            }
+
+            public void DrainLinesOnMainThread()
+            {
+                while (true)
+                {
+                    string nextLine = null;
+                    lock (_lock)
+                    {
+                        if (_completedLines.Count > 0)
+                        {
+                            nextLine = _completedLines.Dequeue();
+                        }
+                    }
+
+                    if (nextLine == null)
+                    {
+                        break;
+                    }
+
+                    _onLineMainThread?.Invoke(nextLine);
+                }
+            }
+
+            public void FlushFinalAndDrainOnMainThread()
+            {
+                lock (_lock)
+                {
+                    int flushed = _utf8Decoder.GetChars(Array.Empty<byte>(), 0, 0, _charScratch, 0, flush: true);
+                    if (flushed > 0)
+                    {
+                        AppendCharsLocked(_charScratch, flushed);
+                    }
+
+                    if (_lineBuffer.Length > 0)
+                    {
+                        string tail = _lineBuffer.ToString().Trim();
+                        _lineBuffer.Clear();
+                        if (!string.IsNullOrEmpty(tail))
+                        {
+                            _completedLines.Enqueue(tail);
+                        }
+                    }
+                }
+
+                DrainLinesOnMainThread();
+            }
+
+            private void AppendCharsLocked(char[] chars, int count)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    char c = chars[i];
+                    if (c == '\n')
+                    {
+                        string line = _lineBuffer.ToString().Trim();
+                        _lineBuffer.Clear();
+                        if (!string.IsNullOrEmpty(line))
+                        {
+                            _completedLines.Enqueue(line);
+                        }
+                    }
+                    else if (c != '\r')
+                    {
+                        _lineBuffer.Append(c);
+                    }
+                }
+            }
+        }
+
+        [Serializable]
+        public class OllamaMessageDto
+        {
+            public string role;
+            public string content;
         }
 
         [Serializable]
         private class OllamaChatRequest
         {
             public string model;
-            public OllamaMessage[] messages;
+            public OllamaMessageDto[] messages;
             public bool stream;
             public string format;
             public OllamaOptions options;
@@ -293,27 +474,17 @@ namespace NeverBeAlone.AI
         private class OllamaOptions
         {
             public float temperature;
-        }
-
-        [Serializable]
-        private class OllamaMessage
-        {
-            public string role;
-            public string content;
+            public float top_p;
+            public int top_k;
+            public float repeat_penalty;
+            public int num_ctx;
         }
 
         [Serializable]
         private class OllamaChatResponse
         {
-            public OllamaMessage message;
-        }
-
-        [Serializable]
-        private class LlmDecisionPayload
-        {
-            public string reply;
-            public string emotion;
-            public ActionCommand[] actions;
+            public OllamaMessageDto message;
+            public bool done;
         }
     }
 }

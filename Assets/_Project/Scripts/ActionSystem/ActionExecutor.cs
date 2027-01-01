@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using NeverBeAlone.AI;
 using NeverBeAlone.Environment;
 using NeverBeAlone.Equipment;
 using NeverBeAlone.Items;
@@ -11,6 +12,7 @@ namespace NeverBeAlone.ActionSystem
     /// <summary>
     /// Central coordinator that validates, queues, executes, and reports results for the
     /// 6 whitelisted MVP functions: move_to, pick_up, put_down, give_to_player, equip_item, unequip_item.
+    /// Includes deterministic auto-approach when an in-world target is out of reach while preserving HeldByPlayer hard-locks.
     /// </summary>
     [DisallowMultipleComponent]
     public class ActionExecutor : MonoBehaviour
@@ -25,6 +27,7 @@ namespace NeverBeAlone.ActionSystem
 
         [Header("Execution Settings")]
         [SerializeField, Min(1f)] private float actionTimeoutSeconds = 22f;
+        [SerializeField] private bool enableAutoApproach = true;
 
         private readonly Queue<ActionCommand> _queue = new Queue<ActionCommand>();
         private readonly Dictionary<string, PlaceSurface> _surfaceById = new Dictionary<string, PlaceSurface>();
@@ -33,11 +36,15 @@ namespace NeverBeAlone.ActionSystem
         private ActionStatus _activeStatus = ActionStatus.Pending;
         private float _activeStartTime;
         private bool _waitingForMovement;
+        private bool _waitingForAutoApproach;
+        private bool _autoApproachedCurrentCommand;
 
         public ActionStatus ActiveStatus => _activeStatus;
+        public ActionCommand ActiveCommand => _activeCommand;
         public bool IsBusy => _activeCommand != null;
         public int QueuedCount => _queue.Count;
 
+        public event Action<ActionCommand, Vector3?> OnActionStarted;
         public event Action<ActionResult> OnActionCompleted;
 
         private void Awake()
@@ -188,29 +195,47 @@ namespace NeverBeAlone.ActionSystem
             _activeStatus = ActionStatus.Validating;
             _activeStartTime = Time.time;
             _waitingForMovement = false;
+            _waitingForAutoApproach = false;
+            _autoApproachedCurrentCommand = false;
+
+            DispatchActiveCommand();
+        }
+
+        private void DispatchActiveCommand()
+        {
+            if (_activeCommand == null)
+            {
+                return;
+            }
 
             string fn = _activeCommand.functionName != null
                 ? _activeCommand.functionName.Trim().ToLowerInvariant()
                 : string.Empty;
 
+            if (!AiContractConstants.IsAllowedFunction(fn))
+            {
+                FinishActive(ActionStatus.Failed, "", "FUNCTION_NOT_ALLOWED", $"Hàm '{fn}' không nằm trong whitelist MVP.");
+                return;
+            }
+
             switch (fn)
             {
-                case "move_to":
+                case AiContractConstants.FnMoveTo:
                     ExecuteMoveTo(_activeCommand);
                     break;
-                case "pick_up":
+                case AiContractConstants.FnPickUp:
                     ExecutePickUp(_activeCommand);
                     break;
-                case "put_down":
+                case AiContractConstants.FnPutDown:
                     ExecutePutDown(_activeCommand);
                     break;
-                case "give_to_player":
+                case AiContractConstants.FnGiveToPlayer:
                     ExecuteGiveToPlayer(_activeCommand);
                     break;
-                case "equip_item":
+                case AiContractConstants.FnEquipItem:
                     ExecuteEquipItem(_activeCommand);
                     break;
-                case "unequip_item":
+                case AiContractConstants.FnUnequipItem:
                     ExecuteUnequipItem(_activeCommand);
                     break;
                 default:
@@ -235,6 +260,9 @@ namespace NeverBeAlone.ActionSystem
 
             _activeStatus = ActionStatus.Running;
             _waitingForMovement = true;
+            _waitingForAutoApproach = false;
+            OnActionStarted?.Invoke(cmd, target.StandPoint.position);
+
             if (!movementController.MoveTo(target))
             {
                 _waitingForMovement = false;
@@ -256,14 +284,41 @@ namespace NeverBeAlone.ActionSystem
                 return;
             }
 
-            // Idempotent guard: if Anna is already holding the exact requested item, let chained actions proceed (e.g. give_to_player).
+            // Idempotent guard: if Anna is already holding the exact requested item, let chained actions proceed.
             if (handController.HeldItem == item)
             {
                 FinishActive(ActionStatus.Completed, $"Đã đang cầm '{item.ItemId}'.");
                 return;
             }
 
+            // Strictly validate hand availability and HeldByPlayer lock BEFORE any auto-approach movement.
+            if (handController.IsHoldingItem)
+            {
+                FinishActive(ActionStatus.Failed, "", "HANDS_FULL", $"NPC đang cầm '{handController.HeldItem.ItemId}'.");
+                return;
+            }
+
+            if (!item.CanBePickedUp)
+            {
+                string msg = item.State == ItemState.HeldByPlayer
+                    ? $"Vật phẩm '{item.ItemId}' đang ở tay người chơi, NPC không thể tự ý lấy."
+                    : $"Vật phẩm '{item.ItemId}' không thể nhặt (trạng thái hiện tại: {item.State}).";
+                FinishActive(ActionStatus.Failed, "", "ITEM_UNAVAILABLE", msg);
+                return;
+            }
+
+            if (enableAutoApproach &&
+                !_autoApproachedCurrentCommand &&
+                !handController.IsWithinReachXZ(item.transform.position, out _) &&
+                TryBeginAutoApproach(item.CurrentLocationId, item.transform.position, cmd))
+            {
+                return;
+            }
+
             _activeStatus = ActionStatus.Running;
+            OnActionStarted?.Invoke(cmd, item.transform.position);
+            FacePointIfAvailable(item.transform.position);
+
             if (handController.TryPickUp(item, out string errorCode, out string errorMessage))
             {
                 FinishActive(ActionStatus.Completed, $"Đã nhặt '{item.ItemId}'.");
@@ -282,17 +337,30 @@ namespace NeverBeAlone.ActionSystem
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(cmd.surfaceId) || !_surfaceById.TryGetValue(cmd.surfaceId, out PlaceSurface surface))
+            if (!handController.IsHoldingItem)
             {
-                RebuildSurfaceIndex();
-                if (string.IsNullOrWhiteSpace(cmd.surfaceId) || !_surfaceById.TryGetValue(cmd.surfaceId, out surface))
-                {
-                    FinishActive(ActionStatus.Failed, "", "SURFACE_NOT_FOUND", $"Không tìm thấy bề mặt '{cmd.surfaceId}'.");
-                    return;
-                }
+                FinishActive(ActionStatus.Failed, "", "NO_HELD_ITEM", "NPC hiện không cầm vật phẩm nào.");
+                return;
+            }
+
+            if (!TryResolveSurface(cmd.surfaceId, out PlaceSurface surface))
+            {
+                FinishActive(ActionStatus.Failed, "", "SURFACE_NOT_FOUND", $"Không tìm thấy bề mặt '{cmd.surfaceId}'.");
+                return;
+            }
+
+            if (enableAutoApproach &&
+                !_autoApproachedCurrentCommand &&
+                !handController.IsWithinReachXZ(surface.PlacePoint.position, out _) &&
+                TryBeginAutoApproach(surface.SurfaceId, surface.PlacePoint.position, cmd))
+            {
+                return;
             }
 
             _activeStatus = ActionStatus.Running;
+            OnActionStarted?.Invoke(cmd, surface.PlacePoint.position);
+            FacePointIfAvailable(surface.PlacePoint.position);
+
             if (handController.TryPutDown(surface, out string errorCode, out string errorMessage))
             {
                 FinishActive(ActionStatus.Completed, $"Đã đặt đồ lên '{surface.SurfaceId}'.");
@@ -312,6 +380,10 @@ namespace NeverBeAlone.ActionSystem
             }
 
             _activeStatus = ActionStatus.Running;
+            Vector3 playerPoint = ResolvePlayerPosition();
+            OnActionStarted?.Invoke(cmd, playerPoint);
+            FacePointIfAvailable(playerPoint);
+
             if (handController.TryGiveToPlayer(playerReceiveAnchor, out string errorCode, out string errorMessage, cmd.itemId))
             {
                 FinishActive(ActionStatus.Completed, "Đã đưa vật phẩm cho người chơi.");
@@ -336,7 +408,51 @@ namespace NeverBeAlone.ActionSystem
                 return;
             }
 
+            // Hard pre-checks before attempting auto-approach so forbidden states (HeldByPlayer, Prop, occupied slot) fail immediately.
+            if (item.ItemType == ItemType.Prop || item.Slot == EquipmentSlot.None)
+            {
+                FinishActive(ActionStatus.Failed, "", "ITEM_NOT_EQUIPPABLE", $"Vật phẩm '{item.ItemId}' không thể trang bị.");
+                return;
+            }
+
+            if (item.State == ItemState.Equipped)
+            {
+                FinishActive(ActionStatus.Failed, "", "ITEM_ALREADY_EQUIPPED", $"Vật phẩm '{item.ItemId}' đang được trang bị rồi.");
+                return;
+            }
+
+            if (item.State != ItemState.InWorld && item.State != ItemState.HeldByNpc)
+            {
+                string msg = item.State == ItemState.HeldByPlayer
+                    ? $"Vật phẩm '{item.ItemId}' đang ở tay người chơi, NPC không thể tự ý trang bị."
+                    : $"Vật phẩm '{item.ItemId}' không sẵn sàng để trang bị (trạng thái: {item.State}).";
+                FinishActive(ActionStatus.Failed, "", "ITEM_UNAVAILABLE", msg);
+                return;
+            }
+
+            if (equipmentManager.IsSlotOccupied(item.Slot))
+            {
+                FinishActive(ActionStatus.Failed, "", "SLOT_OCCUPIED", $"Slot '{item.Slot}' đang có vật phẩm khác.");
+                return;
+            }
+
+            if (enableAutoApproach &&
+                !_autoApproachedCurrentCommand &&
+                item.State == ItemState.InWorld &&
+                handController != null &&
+                !handController.IsWithinReachXZ(item.transform.position, out _) &&
+                TryBeginAutoApproach(item.CurrentLocationId, item.transform.position, cmd))
+            {
+                return;
+            }
+
             _activeStatus = ActionStatus.Running;
+            OnActionStarted?.Invoke(cmd, item.transform.position);
+            if (item.State == ItemState.InWorld)
+            {
+                FacePointIfAvailable(item.transform.position);
+            }
+
             if (equipmentManager.TryEquip(item, out string errorCode, out string errorMessage))
             {
                 FinishActive(ActionStatus.Completed, $"Đã trang bị '{item.ItemId}'.");
@@ -356,6 +472,7 @@ namespace NeverBeAlone.ActionSystem
             }
 
             _activeStatus = ActionStatus.Running;
+            OnActionStarted?.Invoke(cmd, null);
             if (equipmentManager.TryUnequipBySlotOrId(cmd.slotOrItemId, out string errorCode, out string errorMessage))
             {
                 FinishActive(ActionStatus.Completed, $"Đã tháo '{cmd.slotOrItemId}' vào tay NPC.");
@@ -366,6 +483,61 @@ namespace NeverBeAlone.ActionSystem
             }
         }
 
+        private bool TryBeginAutoApproach(string preferredTargetId, Vector3 fallbackWorldPoint, ActionCommand cmd)
+        {
+            if (movementController == null)
+            {
+                return false;
+            }
+
+            _autoApproachedCurrentCommand = true;
+            _activeStatus = ActionStatus.Running;
+            _waitingForMovement = true;
+            _waitingForAutoApproach = true;
+            _activeStartTime = Time.time;
+
+            if (targetRegistry != null &&
+                !string.IsNullOrWhiteSpace(preferredTargetId) &&
+                targetRegistry.TryGetTarget(preferredTargetId, out InteractionTarget target))
+            {
+                Debug.Log($"[ActionExecutor] Auto-Approach tới target '{target.TargetId}' cho lệnh '{cmd.functionName}'.");
+                OnActionStarted?.Invoke(cmd, target.StandPoint.position);
+                if (movementController.MoveTo(target))
+                {
+                    return true;
+                }
+            }
+
+            float stopDist = handController != null ? Mathf.Max(0.25f, handController.MaxPickupRange * 0.72f) : 0.65f;
+            Debug.Log($"[ActionExecutor] Auto-Approach tới vị trí gần '{preferredTargetId}' cho lệnh '{cmd.functionName}'.");
+            OnActionStarted?.Invoke(cmd, fallbackWorldPoint);
+            if (movementController.MoveTo(fallbackWorldPoint, string.IsNullOrWhiteSpace(preferredTargetId) ? "auto_approach" : preferredTargetId, stopDist))
+            {
+                return true;
+            }
+
+            _waitingForMovement = false;
+            _waitingForAutoApproach = false;
+            return false;
+        }
+
+        private bool TryResolveSurface(string surfaceId, out PlaceSurface surface)
+        {
+            surface = null;
+            if (string.IsNullOrWhiteSpace(surfaceId))
+            {
+                return false;
+            }
+
+            if (_surfaceById.TryGetValue(surfaceId, out surface))
+            {
+                return true;
+            }
+
+            RebuildSurfaceIndex();
+            return _surfaceById.TryGetValue(surfaceId, out surface);
+        }
+
         private void HandleMovementArrived(string targetId)
         {
             if (!_waitingForMovement || _activeCommand == null)
@@ -374,6 +546,15 @@ namespace NeverBeAlone.ActionSystem
             }
 
             _waitingForMovement = false;
+
+            if (_waitingForAutoApproach)
+            {
+                _waitingForAutoApproach = false;
+                DispatchActiveCommand();
+                return;
+            }
+
+            FacePostMoveFocalPoint(targetId);
             FinishActive(ActionStatus.Completed, $"Đã di chuyển tới '{targetId}'.");
         }
 
@@ -385,7 +566,56 @@ namespace NeverBeAlone.ActionSystem
             }
 
             _waitingForMovement = false;
+            _waitingForAutoApproach = false;
             FinishActive(ActionStatus.Failed, "", "MOVEMENT_FAILED", reason);
+        }
+
+        private void FacePostMoveFocalPoint(string targetId)
+        {
+            if (movementController == null)
+            {
+                return;
+            }
+
+            if (targetRegistry != null &&
+                !string.IsNullOrWhiteSpace(targetId) &&
+                targetRegistry.TryGetTarget(targetId, out InteractionTarget target) &&
+                target.LookAtPoint != null)
+            {
+                movementController.FaceTowards(target.LookAtPoint.position);
+                return;
+            }
+
+            if (TryResolveSurface(targetId, out PlaceSurface surface))
+            {
+                movementController.FaceTowards(surface.PlacePoint.position);
+                return;
+            }
+
+            movementController.FaceTowards(ResolvePlayerPosition());
+        }
+
+        private void FacePointIfAvailable(Vector3 worldPoint)
+        {
+            if (movementController != null)
+            {
+                movementController.FaceTowards(worldPoint);
+            }
+        }
+
+        private Vector3 ResolvePlayerPosition()
+        {
+            if (Camera.main != null)
+            {
+                return Camera.main.transform.position;
+            }
+
+            if (playerReceiveAnchor != null)
+            {
+                return playerReceiveAnchor.position;
+            }
+
+            return transform.position + Vector3.forward;
         }
 
         private void FinishActive(ActionStatus status, string result, string errorCode = "", string message = "")
@@ -396,6 +626,8 @@ namespace NeverBeAlone.ActionSystem
             _activeCommand = null;
             _activeStatus = status;
             _waitingForMovement = false;
+            _waitingForAutoApproach = false;
+            _autoApproachedCurrentCommand = false;
 
             ActionResult payload = ActionResult.Create(finished, status, result, errorCode, message, duration);
             EmitResult(payload);

@@ -57,13 +57,7 @@ namespace NeverBeAlone.Interaction
                 return;
             }
 
-            // Avoid reacting to clicks inside the bottom-left SimpleChatUI overlay region.
             Vector2 pointerPos = Mouse.current.position.ReadValue();
-            if (pointerPos.x <= Mathf.Min(572f, Screen.width - 12f) && pointerPos.y <= 210f)
-            {
-                return;
-            }
-
             Ray ray = targetCamera.ScreenPointToRay(pointerPos);
             // Ignore trigger colliders so character hitboxes never block surface clicks.
             if (!Physics.Raycast(ray, out RaycastHit hit, maxRayDistance, surfaceLayerMask, QueryTriggerInteraction.Ignore))

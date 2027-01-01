@@ -1,70 +1,204 @@
+using System;
+using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
 using NeverBeAlone.ActionSystem;
+using NeverBeAlone.AI.Contracts;
 using NeverBeAlone.Environment;
 using NeverBeAlone.Items;
+using NeverBeAlone.Memory;
 using NeverBeAlone.NPC;
 
 namespace NeverBeAlone.AI
 {
     /// <summary>
-    /// Builds the system prompt for the Local LLM containing current world context,
-    /// strict 6-function schema, and concise multi-step rules tailored for compact 3B models.
+    /// Token-budgeted prompt and message assembler optimized for 4B local models on 4 GB VRAM.
+    /// Produces causal JSON few-shot priming, state-aware dynamic examples (hiding impossible HeldByPlayer examples),
+    /// scored hybrid memory retrieval, and 100% JSON-consistent sliding conversation history.
     /// </summary>
     public class PromptBuilder : MonoBehaviour
     {
+        private const string WarmProactivePersona =
+            "Bạn là Anna, người bạn nữ đồng hành dịu dàng, tinh tế và luôn quan tâm đến anh. Xưng \"em\" gọi \"anh\", nói chuyện ngắn gọn, ấm áp, tự nhiên bằng tiếng Việt chuẩn xác.";
+
         [SerializeField] private TargetRegistry targetRegistry;
         [SerializeField] private ItemRegistry itemRegistry;
         [SerializeField] private ActionExecutor actionExecutor;
         [SerializeField] private NpcHandController handController;
+        [SerializeField] private NpcMovementController movementController;
+        [SerializeField] private MemoryManager memoryManager;
+        [SerializeField] private WorldEventFeed eventFeed;
+
+        [Header("Token Budget (4B Context Guard)")]
+        [SerializeField, Range(1800, 6000)] private int maxSystemPromptCharacters = 3600;
+
         [TextArea(2, 5)]
-        [SerializeField] private string characterPersona = "Bạn là Anna, một nhân vật đồng hành thân thiện trong phòng 3D. Trả lời ngắn gọn, tự nhiên bằng tiếng Việt.";
+        [SerializeField] private string characterPersona =
+            "Bạn là Anna, người bạn nữ đồng hành dịu dàng, tinh tế, tình cảm và luôn quan tâm đến anh (nam). Xưng \"em\" gọi \"anh\", trả lời ngắn gọn, tự nhiên bằng tiếng Việt. Bình thường em nói chuyện ấm áp, dễ thương, đúng ngữ cảnh sinh hoạt; khi chính tin nhắn hiện tại của anh chủ động tâm sự hay nói chuyện thân mật/gợi tình/18+ thì em hưởng ứng quyến rũ, tình cảm, cởi mở đúng mức độ anh mở lời và không né tránh.";
 
-        public string BuildSystemPrompt(string lastActionSummary, string lastTouchSummary)
+        private void Awake()
         {
-            StringBuilder sb = new StringBuilder();
-            sb.AppendLine(characterPersona);
-            sb.AppendLine();
-            sb.AppendLine("BẮT BUỘC chỉ trả về MỘT đối tượng JSON hợp lệ (không markdown, không giải thích ngoài JSON, không được trả {}):");
-            sb.AppendLine("{\"reply\":\"câu trả lời ngắn (bắt buộc)\",\"emotion\":\"neutral\",\"actions\":[{\"functionName\":\"tên_hàm\",\"targetId\":\"\",\"itemId\":\"\",\"surfaceId\":\"\",\"slotOrItemId\":\"\"}]}");
-            sb.AppendLine("emotion hợp lệ: neutral, happy, relaxed, surprised, sad, angry.");
-            sb.AppendLine();
-            sb.AppendLine("CHỈ ĐƯỢC dùng đúng 6 hàm:");
-            sb.AppendLine("1. move_to(targetId)");
-            sb.AppendLine("2. pick_up(itemId)");
-            sb.AppendLine("3. put_down(surfaceId)");
-            sb.AppendLine("4. give_to_player(itemId tuỳ chọn để kiểm tra đúng món đồ cần đưa)");
-            sb.AppendLine("5. equip_item(itemId)");
-            sb.AppendLine("6. unequip_item(slotOrItemId)");
-            sb.AppendLine();
-            sb.AppendLine("QUY TẮC BẮT BUỘC:");
-            sb.AppendLine("- Trước khi pick_up, put_down hoặc equip_item đồ ở bàn (InWorld), LUÔN gọi move_to(targetId: \"table_main\") trước.");
-            sb.AppendLine("- Khi đưa đồ cho người chơi: gọi thẳng give_to_player(itemId), KHÔNG gọi move_to tới người chơi (chỉ có targetId trong danh sách bên dưới).");
-            sb.AppendLine("- KHÔNG BAO GIỜ gọi put_down khi tay NPC đang TRỐNG.");
-            sb.AppendLine("- Cốc (cup_01) chỉ cầm/đặt/đưa, KHÔNG thể equip_item. Mũ (hat_01) có thể cầm/đặt/đưa/đội/tháo.");
-            sb.AppendLine("- Nếu chỉ trò chuyện, để \"actions\": [].");
-            sb.AppendLine();
-            sb.AppendLine("VÍ DỤ:");
-            sb.AppendLine("- \"Đưa cốc cho anh\" (cốc InWorld) -> {\"reply\":\"Em lấy cốc đưa anh ngay!\",\"actions\":[{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"pick_up\",\"itemId\":\"cup_01\"},{\"functionName\":\"give_to_player\",\"itemId\":\"cup_01\"}]}");
-            sb.AppendLine("- \"Cầm cốc lên\" (cốc InWorld) -> {\"reply\":\"Em lấy cốc ngay!\",\"actions\":[{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"pick_up\",\"itemId\":\"cup_01\"}]}");
-            sb.AppendLine("- \"Đưa mũ cho anh\" (mũ InWorld) -> {\"reply\":\"Em lấy mũ cho anh ngay!\",\"actions\":[{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"pick_up\",\"itemId\":\"hat_01\"},{\"functionName\":\"give_to_player\",\"itemId\":\"hat_01\"}]}");
-            sb.AppendLine("- \"Đội mũ lên\" (mũ InWorld) -> {\"reply\":\"Em đội mũ ngay nhé!\",\"actions\":[{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"equip_item\",\"itemId\":\"hat_01\"}]}");
-            sb.AppendLine();
-            sb.AppendLine("TRẠNG THÁI THẾ GIỚI HIỆN TẠI:");
+            ResolveDependencies();
+        }
 
-            if (targetRegistry != null)
+        /// <summary>
+        /// Assembles the complete Ollama message array: System Prompt + JSON Pronoun Priming + JSON Sliding History + Current Turn.
+        /// </summary>
+        public LocalLlmClient.OllamaMessageDto[] BuildChatMessages(
+            DialogueStimulus stimulus,
+            IReadOnlyList<DialogueTurnRecord> slidingTurns,
+            bool enablePronounPriming)
+        {
+            ResolveDependencies();
+
+            string systemPrompt = BuildSystemPrompt(
+                fallbackActionSummary: string.Empty,
+                fallbackTouchSummary: string.Empty,
+                isProactive: stimulus.isProactive,
+                currentUserText: stimulus.text);
+
+            List<LocalLlmClient.OllamaMessageDto> messages = new List<LocalLlmClient.OllamaMessageDto>(12)
             {
-                sb.AppendLine("- targetId hợp lệ: " + string.Join(", ", targetRegistry.GetAllTargetIds()));
+                new LocalLlmClient.OllamaMessageDto { role = "system", content = systemPrompt }
+            };
+
+            if (enablePronounPriming)
+            {
+                string knownName = memoryManager != null && memoryManager.Data != null && !string.IsNullOrWhiteSpace(memoryManager.Data.playerName)
+                    ? " " + memoryManager.Data.playerName
+                    : string.Empty;
+
+                string primingReply = $"Chào anh{knownName}! Em đang ở đây với anh nè.";
+                string primingJson =
+                    "{\"emotion\":\"happy\",\"reply\":\"" +
+                    AiContractConstants.EscapeJsonString(primingReply) +
+                    "\",\"toolCalls\":[],\"zMemoryNote\":\"\",\"zPlayerName\":\"\"}";
+
+                messages.Add(new LocalLlmClient.OllamaMessageDto { role = "user", content = "Chào em" });
+                messages.Add(new LocalLlmClient.OllamaMessageDto { role = "assistant", content = primingJson });
             }
 
-            if (actionExecutor != null)
+            if (slidingTurns != null && slidingTurns.Count > 0)
             {
-                sb.AppendLine("- surfaceId hợp lệ: " + string.Join(", ", actionExecutor.GetAllSurfaceIds()));
+                int startIdx = stimulus.isProactive ? Mathf.Max(0, slidingTurns.Count - 2) : 0;
+                for (int i = startIdx; i < slidingTurns.Count; i++)
+                {
+                    DialogueTurnRecord turn = slidingTurns[i];
+                    if (turn == null || string.IsNullOrWhiteSpace(turn.reply))
+                    {
+                        continue;
+                    }
+
+                    // Keep unprompted proactive remarks clean from prior explicit turns
+                    if (stimulus.isProactive &&
+                        (MemoryManager.ContainsExplicitAdultKeywords(turn.userText) ||
+                         MemoryManager.ContainsExplicitAdultKeywords(turn.reply)))
+                    {
+                        continue;
+                    }
+
+                    if (!turn.isProactive && !string.IsNullOrWhiteSpace(turn.userText))
+                    {
+                        messages.Add(new LocalLlmClient.OllamaMessageDto
+                        {
+                            role = "user",
+                            content = turn.userText
+                        });
+                    }
+
+                    messages.Add(new LocalLlmClient.OllamaMessageDto
+                    {
+                        role = "assistant",
+                        content = turn.ToCompactAssistantJson()
+                    });
+                }
             }
 
-            System.Collections.Generic.List<string> inWorldItems = new System.Collections.Generic.List<string>();
-            System.Collections.Generic.List<string> equippedItems = new System.Collections.Generic.List<string>();
-            System.Collections.Generic.List<string> playerHeldItems = new System.Collections.Generic.List<string>();
+            string finalUserContent = stimulus.isProactive
+                ? BuildProactiveUserCue(stimulus.text)
+                : stimulus.text;
+
+            messages.Add(new LocalLlmClient.OllamaMessageDto
+            {
+                role = "user",
+                content = finalUserContent
+            });
+
+            return messages.ToArray();
+        }
+
+        public string BuildSystemPrompt(
+            string fallbackActionSummary = "",
+            string fallbackTouchSummary = "",
+            bool isProactive = false,
+            string currentUserText = "")
+        {
+            ResolveDependencies();
+
+            StringBuilder sb = new StringBuilder(2400);
+            sb.AppendLine(isProactive ? WarmProactivePersona : characterPersona);
+            sb.AppendLine("QUY TẮC XƯNG HÔ & NHẬP VAI BẮT BUỘC:");
+            sb.AppendLine("- Em là Anna (nữ, luôn tự xưng \"em\"); người chơi là nam (luôn gọi là \"anh\", tuyệt đối KHÔNG gọi anh là \"em ơi\" hay \"bé ơi\", KHÔNG nhại lại câu cảm thán của anh).");
+            sb.AppendLine($"- Thời gian hiện tại: {GetCurrentTimeOfDayDescription()}.");
+            if (!isProactive)
+            {
+                sb.AppendLine("- Phản hồi đúng sắc thái câu anh vừa nói: nếu anh hỏi chuyện/nhờ việc bình thường thì dịu dàng, ấm áp đời thường (không chèn từ 18+); nếu anh đang tâm sự hoặc nói chuyện thân mật/gợi tình/18+ thì hưởng ứng quyến rũ, tình cảm, mềm mại và cuốn hút đúng vai bạn gái.");
+                sb.AppendLine("- Lưu ý từ vựng tiếng Việt: hiểu đúng nghĩa từ thân mật (ví dụ \"nứng\" = đang rất kích thích, khao khát gần gũi; TUYỆT ĐỐI không viết sai thành \"nương\" và không nhại lại nguyên cụm \"Anh ... quá\" ở đầu câu).");
+            }
+            sb.AppendLine();
+
+            AppendMemoryBlock(sb, currentUserText, excludeExplicitAdult: isProactive);
+
+            sb.AppendLine("ĐỊNH DẠNG ĐẦU RA BẮT BUỘC (chỉ 1 JSON duy nhất, đúng thứ tự trường):");
+            sb.AppendLine("{\"emotion\":\"happy\",\"reply\":\"câu trả lời ngắn tự nhiên\",\"toolCalls\":[],\"zMemoryNote\":\"\",\"zPlayerName\":\"\"}");
+            sb.AppendLine("- emotion: " + string.Join(", ", AiContractConstants.ValidEmotions) + ".");
+            sb.AppendLine("- reply: lời Anna nói với anh. NẾU có toolCalls, reply phải nói ở thời điểm BẮT ĐẦU đi làm (\"Vâng, để em ra bàn lấy cho anh ngay nhé!\"), KHÔNG nói như đã làm xong.");
+            sb.AppendLine("- Trung thực với hiện tại: CHỈ nhắc tới tên/sở thích của anh nếu có thật trong TRÍ NHỚ & QUAN HỆ; CHỈ mô tả đúng tư thế và sự kiện có thật trong TRẠNG THÁI PHÒNG HIỆN TẠI (không tự bịa đồ uống, ký ức cũ hay nói đang ngồi khi đang đứng).");
+            sb.AppendLine("- toolCalls: MẶC ĐỊNH ĐỂ [] cho mọi câu trò chuyện, tâm sự, khen ngợi, tán tỉnh hoặc 18+. CHỈ điền toolCalls khi anh YÊU CẦU RÕ RÀNG di chuyển hoặc thao tác vật phẩm trong danh sách hợp lệ.");
+            sb.AppendLine("- zMemoryNote: chỉ ghi 1 câu ngắn ngôi thứ 3 khi anh tiết lộ SỞ THÍCH LÂU DÀI hoặc THÔNG TIN CÁ NHÂN MỚI (để \"\" nếu chỉ là cảm xúc/lệnh tức thời).");
+            sb.AppendLine("- zPlayerName: chỉ điền tên riêng của anh nếu anh vừa giới thiệu tên (để \"\" nếu không có).");
+            sb.AppendLine();
+
+            sb.AppendLine("6 HÀM HỢP LỆ DUY NHẤT TRONG toolCalls:");
+            sb.AppendLine("move_to(targetId) | pick_up(itemId) | put_down(surfaceId) | give_to_player(itemId) | equip_item(itemId) | unequip_item(slotOrItemId)");
+            sb.AppendLine("- Trước khi pick_up, put_down hoặc equip_item đồ ở bàn (InWorld), gọi move_to(\"table_main\") trước.");
+            sb.AppendLine("- Đưa đồ cho anh: gọi give_to_player(itemId), KHÔNG gọi move_to tới người chơi.");
+            sb.AppendLine("- Cốc (cup_01) là Prop: chỉ cầm/đặt/đưa, CẤM equip_item. Mũ (hat_01) có thể cầm/đặt/đưa/đội/tháo.");
+            sb.AppendLine();
+
+            StringBuilder worldStateSb = new StringBuilder(1024);
+            AppendDynamicExamplesAndWorldState(sb, worldStateSb, fallbackActionSummary, fallbackTouchSummary);
+
+            string prefix = sb.ToString();
+            string worldState = worldStateSb.ToString();
+            if (prefix.Length + worldState.Length > maxSystemPromptCharacters)
+            {
+                int allowedPrefix = Mathf.Max(600, maxSystemPromptCharacters - worldState.Length);
+                if (prefix.Length > allowedPrefix)
+                {
+                    prefix = prefix.Substring(0, allowedPrefix) + "\n";
+                }
+            }
+
+            return prefix + worldState;
+        }
+
+        public string BuildProactiveUserCue(string situationDescription)
+        {
+            return $"[Tình huống vừa xảy ra trong phòng: {situationDescription}] Hãy chủ động nói đúng 1 câu ngắn gọn, dịu dàng, ấm áp và trong sáng sát với tình huống trên (xưng \"em\" gọi \"anh\", KHÔNG dùng từ nhạy cảm/18+, bắt buộc để \"toolCalls\": [] và \"zMemoryNote\": \"\").";
+        }
+
+        private void AppendDynamicExamplesAndWorldState(
+            StringBuilder examplesSb,
+            StringBuilder worldStateSb,
+            string fallbackActionSummary,
+            string fallbackTouchSummary)
+        {
+            List<string> inWorldItems = new List<string>();
+            List<string> equippedItems = new List<string>();
+            List<string> playerHeldItems = new List<string>();
+            bool cupInWorld = false;
+            bool hatInWorld = false;
 
             if (itemRegistry != null)
             {
@@ -75,11 +209,13 @@ namespace NeverBeAlone.AI
                         continue;
                     }
 
-                    string label = FormatItemForAi(item);
+                    string label = FormatItemCompact(item);
                     switch (item.State)
                     {
                         case ItemState.InWorld:
                             inWorldItems.Add(label);
+                            if (item.ItemId == "cup_01") cupInWorld = true;
+                            if (item.ItemId == "hat_01") hatInWorld = true;
                             break;
                         case ItemState.Equipped:
                             equippedItems.Add(label);
@@ -91,84 +227,185 @@ namespace NeverBeAlone.AI
                 }
             }
 
-            sb.AppendLine("- Đang ở trên bàn (InWorld): " + (inWorldItems.Count > 0 ? string.Join("; ", inWorldItems) : "không có"));
+            examplesSb.AppendLine("VÍ DỤ CHUẨN (chỉ minh họa định dạng, KHÔNG coi là ký ức thật):");
+            examplesSb.AppendLine("- \"Anh nhớ em quá\" -> {\"emotion\":\"happy\",\"reply\":\"Em cũng nhớ anh lắm, lại đây với em nè~\",\"toolCalls\":[],\"zMemoryNote\":\"\",\"zPlayerName\":\"\"}");
+
+            if (cupInWorld)
+            {
+                examplesSb.AppendLine("- \"Đưa cốc cho anh\" -> {\"emotion\":\"happy\",\"reply\":\"Vâng, để em ra bàn lấy cốc đưa anh ngay nhé!\",\"toolCalls\":[{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"pick_up\",\"itemId\":\"cup_01\"},{\"functionName\":\"give_to_player\",\"itemId\":\"cup_01\"}],\"zMemoryNote\":\"\",\"zPlayerName\":\"\"}");
+            }
+            else if (hatInWorld)
+            {
+                examplesSb.AppendLine("- \"Đội mũ lên\" -> {\"emotion\":\"happy\",\"reply\":\"Để em ra bàn lấy mũ đội lên cho anh xem nhé!\",\"toolCalls\":[{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"equip_item\",\"itemId\":\"hat_01\"}],\"zMemoryNote\":\"\",\"zPlayerName\":\"\"}");
+            }
+            examplesSb.AppendLine();
+
+            worldStateSb.AppendLine("TRẠNG THÁI PHÒNG HIỆN TẠI:");
+            worldStateSb.AppendLine("- Tư thế & vị trí của Anna: " + BuildAnnaPostureSummary());
+            if (targetRegistry != null)
+            {
+                worldStateSb.AppendLine("- targetId hợp lệ DUY NHẤT: " + string.Join(", ", targetRegistry.GetAllTargetIds()));
+            }
+
+            if (actionExecutor != null)
+            {
+                worldStateSb.AppendLine("- surfaceId hợp lệ DUY NHẤT: " + string.Join(", ", actionExecutor.GetAllSurfaceIds()));
+            }
+
+            worldStateSb.AppendLine("- Trên bàn (InWorld): " + (inWorldItems.Count > 0 ? string.Join("; ", inWorldItems) : "không có"));
+
             if (equippedItems.Count > 0)
             {
-                sb.AppendLine("- Đang đội/mặc trên người NPC (Equipped): " + string.Join("; ", equippedItems));
-                sb.AppendLine("- NẾU người chơi xin món Equipped: unequip_item(itemId) -> give_to_player(itemId). NẾU bảo đặt lên bàn: unequip_item(itemId) -> move_to(\"table_main\") -> put_down(\"table_main\").");
+                worldStateSb.AppendLine("- Đang đội/mặc trên người Anna (Equipped): " + string.Join("; ", equippedItems));
+                worldStateSb.AppendLine("  (Nếu anh xin món Equipped: unequip_item -> give_to_player. Nếu bảo cất lên bàn: unequip_item -> move_to(\"table_main\") -> put_down(\"table_main\")).");
             }
             else
             {
-                sb.AppendLine("- Đang đội/mặc trên người NPC (Equipped): không có (KHÔNG gọi unequip_item).");
+                worldStateSb.AppendLine("- Đang đội/mặc (Equipped): không có (CẤM gọi unequip_item).");
             }
 
             if (playerHeldItems.Count > 0)
             {
-                sb.AppendLine("- Đang trên tay người chơi (HeldByPlayer): " + string.Join("; ", playerHeldItems));
-                sb.AppendLine("- CẤM tương tác với món HeldByPlayer trên: nếu người chơi nhắc tới, để \"actions\": [] và trả lời lịch sự rằng bạn đang cầm món đó.");
+                worldStateSb.AppendLine("- Đang trên tay người chơi (HeldByPlayer - CẤM TUYỆT ĐỐI gọi hàm lên món này): " + string.Join("; ", playerHeldItems));
             }
             else
             {
-                sb.AppendLine("- Đang trên tay người chơi: không có.");
+                worldStateSb.AppendLine("- Trên tay người chơi: trống.");
             }
 
             bool isHolding = handController != null && handController.IsHoldingItem;
             if (isHolding)
             {
                 string heldId = handController.HeldItem.ItemId;
-                sb.AppendLine($"- Đang trên tay NPC (HeldByNpc): {heldId} ({handController.HeldItem.DisplayName})");
-                sb.AppendLine($"- Nếu người chơi xin {heldId}: CHỈ gọi give_to_player(\"{heldId}\"), KHÔNG gọi pick_up.");
-                sb.AppendLine($"- Nếu người chơi bảo đặt {heldId} lên bàn: move_to(\"table_main\") -> put_down(\"table_main\").");
-                sb.AppendLine($"- Chỉ khi cần thao tác MÓN KHÁC {heldId}: move_to(\"table_main\") -> put_down(\"table_main\") trước.");
+                worldStateSb.AppendLine($"- Trên tay Anna (HeldByNpc): {heldId} ({handController.HeldItem.DisplayName}) -> Nếu anh xin {heldId} chỉ gọi give_to_player(\"{heldId}\"); nếu bảo đặt lên bàn gọi move_to(\"table_main\") -> put_down(\"table_main\").");
             }
             else
             {
-                sb.AppendLine("- Đang trên tay NPC (HeldByNpc): TRỐNG (cấm gọi put_down nếu chưa nhặt/tháo đồ).");
+                worldStateSb.AppendLine("- Trên tay Anna (HeldByNpc): TRỐNG (CẤM gọi put_down/give_to_player khi chưa nhặt/tháo đồ).");
             }
 
-            if (!string.IsNullOrWhiteSpace(lastActionSummary))
+            if (eventFeed != null)
             {
-                sb.AppendLine($"- Kết quả hành động gần nhất: {lastActionSummary}");
+                List<string> recentEvents = eventFeed.GetFormattedRecentEvents();
+                if (recentEvents.Count > 0)
+                {
+                    int start = Mathf.Max(0, recentEvents.Count - 4);
+                    worldStateSb.AppendLine("- Sự kiện vừa diễn ra:");
+                    for (int i = start; i < recentEvents.Count; i++)
+                    {
+                        worldStateSb.AppendLine($"  * {recentEvents[i]}");
+                    }
+                }
             }
-
-            if (!string.IsNullOrWhiteSpace(lastTouchSummary))
+            else
             {
-                sb.AppendLine($"- Tương tác chạm gần nhất từ người chơi: {lastTouchSummary}");
-            }
+                if (!string.IsNullOrWhiteSpace(fallbackActionSummary))
+                {
+                    worldStateSb.AppendLine($"- Hành động gần nhất: {fallbackActionSummary}");
+                }
 
-            return sb.ToString();
+                if (!string.IsNullOrWhiteSpace(fallbackTouchSummary))
+                {
+                    worldStateSb.AppendLine($"- Tương tác chạm gần nhất: {fallbackTouchSummary}");
+                }
+            }
         }
 
-        private static string FormatItemForAi(WorldItem item)
+        private string BuildAnnaPostureSummary()
         {
-            StringBuilder itemSb = new StringBuilder();
-            itemSb.Append($"{item.ItemId} (tên: {item.DisplayName}, loại: {item.ItemType}");
+            if (movementController != null)
+            {
+                if (movementController.IsMoving && !string.IsNullOrWhiteSpace(movementController.ActiveTargetId))
+                {
+                    return $"ĐANG ĐI BỘ tới '{movementController.ActiveTargetId}' (KHÔNG phải đang ngồi).";
+                }
+
+                if (!string.IsNullOrWhiteSpace(movementController.ActiveTargetId))
+                {
+                    return $"ĐANG ĐỨNG gần '{movementController.ActiveTargetId}' (phòng chưa có ghế, KHÔNG nói là đang ngồi).";
+                }
+            }
+
+            return "ĐANG ĐỨNG trong phòng (phòng chưa có ghế, KHÔNG nói là đang ngồi).";
+        }
+
+        private static string FormatItemCompact(WorldItem item)
+        {
+            StringBuilder itemSb = new StringBuilder(96);
+            itemSb.Append($"{item.ItemId} ({item.DisplayName}, {item.ItemType}");
 
             if (item.Slot != EquipmentSlot.None)
             {
-                itemSb.Append($", vị trí trang bị: {item.Slot}");
-            }
-
-            if (!string.IsNullOrWhiteSpace(item.CurrentLocationId))
-            {
-                itemSb.Append($", đang ở: {item.CurrentLocationId}");
+                itemSb.Append($", slot:{item.Slot}");
             }
 
             int levelPercent = Mathf.RoundToInt(item.ConditionLevel * 100f);
-            itemSb.Append($", tình trạng: {item.ConditionStatus} {levelPercent}%");
+            itemSb.Append($", {item.ConditionStatus} {levelPercent}%");
 
             if (!string.IsNullOrWhiteSpace(item.Appearance))
             {
-                itemSb.Append($", hình dáng: {item.Appearance}");
-            }
-
-            if (!string.IsNullOrWhiteSpace(item.FunctionDescription))
-            {
-                itemSb.Append($", chức năng: {item.FunctionDescription}");
+                itemSb.Append($", {item.Appearance}");
             }
 
             itemSb.Append(')');
             return itemSb.ToString();
+        }
+
+        private void AppendMemoryBlock(StringBuilder sb, string currentUserText, bool excludeExplicitAdult)
+        {
+            if (memoryManager == null || memoryManager.Data == null)
+            {
+                return;
+            }
+
+            MemoryData mem = memoryManager.Data;
+            sb.AppendLine("TRÍ NHỚ & QUAN HỆ:");
+            if (!string.IsNullOrWhiteSpace(mem.playerName))
+            {
+                sb.AppendLine($"- Tên của anh: {mem.playerName}");
+            }
+
+            sb.AppendLine($"- Độ thân thiết: {mem.affinity}/100 ({memoryManager.GetAffinityTierLabel()}) — {memoryManager.GetAffinityBehaviorGuidance(excludeExplicitAdult)}");
+            sb.AppendLine($"- Tâm trạng Anna: {mem.currentMood}");
+
+            if (!string.IsNullOrWhiteSpace(mem.recentSummary) &&
+                (!excludeExplicitAdult || !MemoryManager.ContainsExplicitAdultKeywords(mem.recentSummary)))
+            {
+                sb.AppendLine($"- Tóm tắt mạch trò chuyện trước đó: {mem.recentSummary}");
+            }
+
+            List<string> relevantFacts = memoryManager.GetRelevantFacts(currentUserText, maxCount: 5, excludeExplicitAdult: excludeExplicitAdult);
+            if (relevantFacts.Count > 0)
+            {
+                sb.AppendLine("- Ghi nhớ về anh (chỉ dùng khi tự nhiên, không gượng ép):");
+                for (int i = 0; i < relevantFacts.Count; i++)
+                {
+                    sb.AppendLine($"  * {relevantFacts[i]}");
+                }
+            }
+
+            sb.AppendLine();
+        }
+
+        public static string GetCurrentTimeOfDayDescription()
+        {
+            DateTime now = DateTime.Now;
+            int h = now.Hour;
+            string period;
+            if (h >= 5 && h < 11) period = "buổi sáng";
+            else if (h >= 11 && h < 14) period = "buổi trưa";
+            else if (h >= 14 && h < 18) period = "buổi chiều";
+            else if (h >= 18 && h < 23) period = "buổi tối";
+            else period = "đêm khuya";
+
+            return $"{now:HH:mm} ({period})";
+        }
+
+        private void ResolveDependencies()
+        {
+            if (memoryManager == null) memoryManager = GetComponent<MemoryManager>();
+            if (eventFeed == null) eventFeed = GetComponent<WorldEventFeed>();
+            if (movementController == null) movementController = FindFirstObjectByType<NpcMovementController>();
         }
     }
 }

@@ -1,51 +1,78 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
 using UniVRM10;
 using NeverBeAlone.ActionSystem;
+using NeverBeAlone.AI.Contracts;
+using NeverBeAlone.AI.Dialogue;
 using NeverBeAlone.Character;
 using NeverBeAlone.Environment;
 using NeverBeAlone.Items;
+using NeverBeAlone.Memory;
 using NeverBeAlone.NPC;
 
 namespace NeverBeAlone.AI
 {
     /// <summary>
-    /// Gives Anna lightweight, believable autonomous life while idle (zero GPU/LLM spam).
-    /// Always routes physical actions through ActionExecutor's whitelist and immediately
-    /// yields whenever the player sends a message or command.
+    /// Gives Anna lightweight, believable autonomous life while idle (physical micro-routines)
+    /// plus optional MiSide-style proactive remarks routed cleanly through DialogueOrchestrator.
+    /// Always routes physical actions through ActionExecutor's whitelist and immediately yields to player input.
     /// </summary>
     [DisallowMultipleComponent]
     public class NpcAutonomousController : MonoBehaviour
     {
         [Header("Dependencies")]
         [SerializeField] private LocalLlmClient llmClient;
+        [SerializeField] private DialogueOrchestrator orchestrator;
         [SerializeField] private ActionExecutor actionExecutor;
         [SerializeField] private TargetRegistry targetRegistry;
         [SerializeField] private ItemRegistry itemRegistry;
         [SerializeField] private NpcHandController handController;
         [SerializeField] private CharacterExpressionController expressionController;
+        [SerializeField] private WorldEventFeed eventFeed;
+        [SerializeField] private MemoryManager memoryManager;
 
-        [Header("Autonomy Settings")]
+        [Header("Physical Autonomy Settings")]
         [SerializeField] private bool enableAutonomy = true;
-        [SerializeField] private Vector2 idleIntervalRange = new Vector2(8f, 15f);
+        [SerializeField] private Vector2 idleIntervalRange = new Vector2(9f, 16f);
         [SerializeField] private bool allowAutonomousMovement = true;
         [SerializeField] private bool allowAutonomousExpressions = true;
         [SerializeField] private bool allowAutonomousHatToggle = true;
 
+        [Header("Proactive Companion Speech (MiSide-style)")]
+        [SerializeField] private bool enableProactiveSpeech = true;
+        [SerializeField, Min(25f)] private float reactiveSpeechCooldownSeconds = 55f;
+        [SerializeField, Min(60f)] private float idleCheckInIntervalSeconds = 135f;
+
         private float _nextDecisionTime;
+        private float _lastProactiveSpeechTime = -999f;
+        private float _nextIdleCheckInTime;
         private string _lastTargetId = string.Empty;
+
+        public bool IsAutonomyEnabled => enableAutonomy;
+        public bool IsProactiveSpeechEnabled => enableProactiveSpeech;
 
         private void Awake()
         {
             ResolveDependencies();
+            EnsureCharacterAttentionAttached();
             ScheduleNextDecision(6f);
+            _nextIdleCheckInTime = Time.unscaledTime + idleCheckInIntervalSeconds;
         }
 
         private void OnEnable()
         {
+            ResolveDependencies();
+
             if (llmClient != null)
             {
-                llmClient.OnReplyReceived += HandlePlayerActivity;
+                llmClient.OnReplyReceived += HandleDialogueCompleted;
+            }
+
+            if (eventFeed != null)
+            {
+                eventFeed.OnProactiveCueSuggested += HandleReactiveCue;
             }
         }
 
@@ -53,22 +80,35 @@ namespace NeverBeAlone.AI
         {
             if (llmClient != null)
             {
-                llmClient.OnReplyReceived -= HandlePlayerActivity;
+                llmClient.OnReplyReceived -= HandleDialogueCompleted;
+            }
+
+            if (eventFeed != null)
+            {
+                eventFeed.OnProactiveCueSuggested -= HandleReactiveCue;
             }
         }
 
         private void Update()
         {
-            if (!enableAutonomy)
+            bool busyWithDialogueOrActions =
+                (orchestrator != null && orchestrator.IsTurnActive) ||
+                (llmClient != null && llmClient.IsRequestInFlight) ||
+                (actionExecutor != null && (actionExecutor.IsBusy || actionExecutor.QueuedCount > 0));
+
+            if (busyWithDialogueOrActions)
             {
+                ScheduleNextDecision();
                 return;
             }
 
-            // Always yield immediately while the player is chatting or an action sequence is running.
-            if ((llmClient != null && llmClient.IsRequestInFlight) ||
-                (actionExecutor != null && (actionExecutor.IsBusy || actionExecutor.QueuedCount > 0)))
+            if (enableProactiveSpeech && Time.unscaledTime >= _nextIdleCheckInTime)
             {
-                ScheduleNextDecision();
+                TryTriggerIdleCheckIn();
+            }
+
+            if (!enableAutonomy)
+            {
                 return;
             }
 
@@ -88,22 +128,127 @@ namespace NeverBeAlone.AI
             }
         }
 
-        private void HandlePlayerActivity(string _)
+        public void SetProactiveSpeechEnabled(bool enabled)
         {
-            // Give the player priority window after each reply before Anna wanders again.
+            enableProactiveSpeech = enabled;
+            if (enabled)
+            {
+                _nextIdleCheckInTime = Time.unscaledTime + idleCheckInIntervalSeconds;
+            }
+        }
+
+        private void HandleDialogueCompleted(string _)
+        {
             ScheduleNextDecision(idleIntervalRange.y);
+            _nextIdleCheckInTime = Time.unscaledTime + idleCheckInIntervalSeconds;
+        }
+
+        private void HandleReactiveCue(string cueDescription)
+        {
+            if (!enableProactiveSpeech || IsBusyOrTyping())
+            {
+                return;
+            }
+
+            if (Time.unscaledTime - _lastProactiveSpeechTime < reactiveSpeechCooldownSeconds)
+            {
+                return;
+            }
+
+            _lastProactiveSpeechTime = Time.unscaledTime;
+            _nextIdleCheckInTime = Time.unscaledTime + idleCheckInIntervalSeconds;
+            Debug.Log($"[NpcAutonomy] Chủ động phản hồi sự kiện: {cueDescription}");
+
+            DialogueStimulusKind kind = cueDescription.Contains("đặt")
+                ? DialogueStimulusKind.ItemReturned
+                : DialogueStimulusKind.TouchStreak;
+
+            if (orchestrator != null)
+            {
+                orchestrator.RequestProactiveTurn(kind, cueDescription);
+            }
+            else if (llmClient != null)
+            {
+                llmClient.SendProactiveCue(cueDescription);
+            }
+        }
+
+        private void TryTriggerIdleCheckIn()
+        {
+            _nextIdleCheckInTime = Time.unscaledTime + idleCheckInIntervalSeconds;
+
+            if (IsBusyOrTyping())
+            {
+                return;
+            }
+
+            if (Time.unscaledTime - _lastProactiveSpeechTime < reactiveSpeechCooldownSeconds)
+            {
+                return;
+            }
+
+            if (eventFeed != null && eventFeed.SecondsSinceLastActivity < idleCheckInIntervalSeconds * 0.75f)
+            {
+                return;
+            }
+
+            _lastProactiveSpeechTime = Time.unscaledTime;
+            string timeLabel = PromptBuilder.GetCurrentTimeOfDayDescription();
+            string tier = memoryManager != null ? memoryManager.GetAffinityTierLabel() : "thân thiện";
+            string cue = $"Anh đã im lặng một lúc lâu vào {timeLabel} (mức quan hệ: {tier}). Em muốn nhẹ nhàng bắt chuyện hoặc hỏi thăm anh.";
+
+            Debug.Log("[NpcAutonomy] Chủ động bắt chuyện khi im lặng lâu.");
+            if (orchestrator != null)
+            {
+                orchestrator.RequestProactiveTurn(DialogueStimulusKind.IdleCheckIn, cue);
+            }
+            else if (llmClient != null)
+            {
+                llmClient.SendProactiveCue(cue);
+            }
+        }
+
+        private bool IsBusyOrTyping()
+        {
+            if (orchestrator != null && orchestrator.IsTurnActive)
+            {
+                return true;
+            }
+
+            if (llmClient != null && llmClient.IsRequestInFlight)
+            {
+                return true;
+            }
+
+            return IsPlayerTyping();
+        }
+
+        private static bool IsPlayerTyping()
+        {
+            if (GUIUtility.keyboardControl != 0)
+            {
+                return true;
+            }
+
+            if (EventSystem.current == null || EventSystem.current.currentSelectedGameObject == null)
+            {
+                return false;
+            }
+
+            InputField activeInput = EventSystem.current.currentSelectedGameObject.GetComponent<InputField>();
+            return activeInput != null && activeInput.isFocused;
         }
 
         private void PerformIdleBehavior()
         {
             float roll = Random.value;
 
-            if (allowAutonomousHatToggle && roll < 0.25f && TryQueueAutonomousHatBehavior())
+            if (allowAutonomousHatToggle && roll < 0.22f && TryQueueAutonomousHatBehavior())
             {
                 return;
             }
 
-            if (allowAutonomousMovement && roll < 0.72f && TryQueueAutonomousWalk())
+            if (allowAutonomousMovement && roll < 0.68f && TryQueueAutonomousWalk())
             {
                 return;
             }
@@ -127,7 +272,6 @@ namespace NeverBeAlone.AI
                 return false;
             }
 
-            // Prefer switching to a different spot so Anna doesn't pick the exact same spot twice.
             if (targets.Count > 1 && !string.IsNullOrEmpty(_lastTargetId))
             {
                 targets.Remove(_lastTargetId);
@@ -138,7 +282,7 @@ namespace NeverBeAlone.AI
 
             actionExecutor.EnqueueBatch(new[]
             {
-                new ActionCommand { functionName = "move_to", targetId = chosen }
+                new ActionCommand { functionName = AiContractConstants.FnMoveTo, targetId = chosen }
             });
 
             Debug.Log($"[NpcAutonomy] Tự đi dạo tới '{chosen}'.");
@@ -162,7 +306,6 @@ namespace NeverBeAlone.AI
                 return false;
             }
 
-            // Never touch an item the player is currently holding.
             if (hat.State == ItemState.HeldByPlayer)
             {
                 return false;
@@ -172,8 +315,8 @@ namespace NeverBeAlone.AI
             {
                 actionExecutor.EnqueueBatch(new[]
                 {
-                    new ActionCommand { functionName = "move_to", targetId = "table_main" },
-                    new ActionCommand { functionName = "equip_item", itemId = "hat_01" }
+                    new ActionCommand { functionName = AiContractConstants.FnMoveTo, targetId = "table_main" },
+                    new ActionCommand { functionName = AiContractConstants.FnEquipItem, itemId = "hat_01" }
                 });
                 _lastTargetId = "table_main";
                 Debug.Log("[NpcAutonomy] Tự đi ra bàn đội mũ 'hat_01'.");
@@ -184,9 +327,9 @@ namespace NeverBeAlone.AI
             {
                 actionExecutor.EnqueueBatch(new[]
                 {
-                    new ActionCommand { functionName = "unequip_item", slotOrItemId = "hat_01" },
-                    new ActionCommand { functionName = "move_to", targetId = "table_main" },
-                    new ActionCommand { functionName = "put_down", surfaceId = "table_main" }
+                    new ActionCommand { functionName = AiContractConstants.FnUnequipItem, slotOrItemId = "hat_01" },
+                    new ActionCommand { functionName = AiContractConstants.FnMoveTo, targetId = "table_main" },
+                    new ActionCommand { functionName = AiContractConstants.FnPutDown, surfaceId = "table_main" }
                 });
                 _lastTargetId = "table_main";
                 Debug.Log("[NpcAutonomy] Tự tháo mũ 'hat_01' đặt lại bàn.");
@@ -201,15 +344,15 @@ namespace NeverBeAlone.AI
             float moodRoll = Random.value;
             if (moodRoll < 0.45f)
             {
-                expressionController.SetExpression(ExpressionPreset.relaxed, 0.5f);
+                expressionController.SetLayeredExpression(ExpressionLayer.IdleAutonomy, ExpressionPreset.relaxed, 0.48f, 4.2f);
             }
-            else if (moodRoll < 0.75f)
+            else if (moodRoll < 0.80f)
             {
-                expressionController.SetExpression(ExpressionPreset.happy, 0.45f);
+                expressionController.SetLayeredExpression(ExpressionLayer.IdleAutonomy, ExpressionPreset.happy, 0.42f, 4.0f);
             }
             else
             {
-                expressionController.SetExpression(ExpressionPreset.neutral, 0f);
+                expressionController.ClearLayer(ExpressionLayer.IdleAutonomy);
             }
         }
 
@@ -221,14 +364,37 @@ namespace NeverBeAlone.AI
             _nextDecisionTime = Time.time + delay;
         }
 
+        private void EnsureCharacterAttentionAttached()
+        {
+            if (expressionController == null)
+            {
+                return;
+            }
+
+            if (expressionController.GetComponent<CharacterAttentionController>() == null)
+            {
+                expressionController.gameObject.AddComponent<CharacterAttentionController>();
+            }
+        }
+
         private void ResolveDependencies()
         {
             if (llmClient == null) llmClient = GetComponent<LocalLlmClient>();
+            if (orchestrator == null) orchestrator = GetComponent<DialogueOrchestrator>();
             if (actionExecutor == null) actionExecutor = GetComponent<ActionExecutor>();
             if (targetRegistry == null) targetRegistry = GetComponent<TargetRegistry>();
             if (itemRegistry == null) itemRegistry = GetComponent<ItemRegistry>();
-            if (handController == null) handController = FindFirstObjectByType<NpcHandController>();
-            if (expressionController == null) expressionController = FindFirstObjectByType<CharacterExpressionController>();
+            if (memoryManager == null) memoryManager = GetComponent<MemoryManager>();
+            if (eventFeed == null)
+            {
+                eventFeed = GetComponent<WorldEventFeed>();
+                if (eventFeed == null && llmClient != null)
+                {
+                    eventFeed = llmClient.EventFeed;
+                }
+            }
+            if (handController == null) handController = FindAnyObjectByType<NpcHandController>();
+            if (expressionController == null) expressionController = FindAnyObjectByType<CharacterExpressionController>();
         }
     }
 }

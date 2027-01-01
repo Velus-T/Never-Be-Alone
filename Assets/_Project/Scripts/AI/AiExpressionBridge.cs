@@ -1,13 +1,14 @@
 using UnityEngine;
 using UniVRM10;
 using NeverBeAlone.Character;
+using NeverBeAlone.Memory;
 
 namespace NeverBeAlone.AI
 {
     /// <summary>
-    /// Bridges LocalLlmClient's emotion tags (neutral/happy/relaxed/surprised/sad/angry)
-    /// to CharacterExpressionController and relaxes back to neutral automatically.
-    /// Keeps AI networking decoupled from VRM expression blending.
+    /// Bridges dialogue lifecycle states (Thinking, Early Streaming Emotion, Final Speech Hold)
+    /// and MemoryManager's persistent mood/affinity to CharacterExpressionController priority layers.
+    /// Keeps AI orchestration decoupled from VRM expression blending.
     /// </summary>
     [DisallowMultipleComponent]
     public class AiExpressionBridge : MonoBehaviour
@@ -15,25 +16,24 @@ namespace NeverBeAlone.AI
         [Header("Dependencies")]
         [SerializeField] private LocalLlmClient llmClient;
         [SerializeField] private CharacterExpressionController expressionController;
+        [SerializeField] private MemoryManager memoryManager;
 
         [Header("Settings")]
         [SerializeField, Range(0.2f, 1f)] private float expressionWeight = 0.85f;
-        [SerializeField, Min(1f)] private float holdDurationSeconds = 4.5f;
-
-        private float _resetTimer;
-        private bool _hasActiveEmotion;
+        [SerializeField, Min(1f)] private float minHoldDurationSeconds = 3.6f;
+        [SerializeField, Range(0f, 0.45f)] private float baseMoodMaxWeight = 0.24f;
+        [SerializeField, Range(0.08f, 0.45f)] private float thinkingAttentionWeight = 0.22f;
 
         private void Awake()
         {
-            if (llmClient == null)
-            {
-                llmClient = GetComponent<LocalLlmClient>();
-            }
+            if (llmClient == null) llmClient = GetComponent<LocalLlmClient>();
+            if (memoryManager == null) memoryManager = GetComponent<MemoryManager>();
+            if (expressionController == null) expressionController = FindAnyObjectByType<CharacterExpressionController>();
+        }
 
-            if (expressionController == null)
-            {
-                expressionController = FindFirstObjectByType<CharacterExpressionController>();
-            }
+        private void Start()
+        {
+            ApplyBaselineMoodFromMemory();
         }
 
         private void OnEnable()
@@ -41,6 +41,11 @@ namespace NeverBeAlone.AI
             if (llmClient != null)
             {
                 llmClient.OnEmotionReceived += HandleEmotionReceived;
+            }
+
+            if (memoryManager != null)
+            {
+                memoryManager.OnMemoryChanged += HandleMemoryChanged;
             }
         }
 
@@ -50,81 +55,116 @@ namespace NeverBeAlone.AI
             {
                 llmClient.OnEmotionReceived -= HandleEmotionReceived;
             }
+
+            if (memoryManager != null)
+            {
+                memoryManager.OnMemoryChanged -= HandleMemoryChanged;
+            }
         }
 
-        private void Update()
+        public void SetThinkingState(bool isThinking)
         {
-            if (!_hasActiveEmotion || expressionController == null)
+            if (expressionController == null)
             {
                 return;
             }
 
-            _resetTimer -= Time.deltaTime;
-            if (_resetTimer <= 0f)
+            if (isThinking)
             {
-                _hasActiveEmotion = false;
-                expressionController.SetExpression(ExpressionPreset.neutral, 0f);
+                expressionController.SetLayeredExpression(
+                    ExpressionLayer.Thinking,
+                    ExpressionPreset.relaxed,
+                    thinkingAttentionWeight,
+                    12f);
             }
+            else
+            {
+                expressionController.ClearLayer(ExpressionLayer.Thinking);
+            }
+        }
+
+        public void ApplyStreamingEmotion(string rawEmotion)
+        {
+            if (expressionController == null)
+            {
+                return;
+            }
+
+            expressionController.ClearLayer(ExpressionLayer.Thinking);
+            if (!AiContractConstants.TryParseEmotionPreset(rawEmotion, out ExpressionPreset preset) ||
+                preset == ExpressionPreset.neutral)
+            {
+                expressionController.ClearLayer(ExpressionLayer.Dialogue);
+                return;
+            }
+
+            // Hold continuously while speech is streaming (extended lease refreshed on completion)
+            expressionController.SetLayeredExpression(ExpressionLayer.Dialogue, preset, expressionWeight, 15f);
+        }
+
+        public void FinalizeDialogueEmotion(string rawEmotion, int spokenCharCount)
+        {
+            if (expressionController == null)
+            {
+                return;
+            }
+
+            expressionController.ClearLayer(ExpressionLayer.Thinking);
+            if (!AiContractConstants.TryParseEmotionPreset(rawEmotion, out ExpressionPreset preset) ||
+                preset == ExpressionPreset.neutral)
+            {
+                expressionController.ClearLayer(ExpressionLayer.Dialogue);
+                return;
+            }
+
+            // Scale post-stream hold naturally with sentence length (~18 chars/sec reading pace, clamped 3.6s..7.5s)
+            float naturalHold = Mathf.Clamp(minHoldDurationSeconds + spokenCharCount * 0.035f, minHoldDurationSeconds, 7.5f);
+            expressionController.SetLayeredExpression(ExpressionLayer.Dialogue, preset, expressionWeight, naturalHold);
+            Debug.Log($"[AiExpression] Biểu cảm hội thoại: {preset} ({expressionWeight:F2}, giữ {naturalHold:F1}s)");
         }
 
         private void HandleEmotionReceived(string rawEmotion)
         {
-            if (expressionController == null || string.IsNullOrWhiteSpace(rawEmotion))
-            {
-                return;
-            }
-
-            string key = rawEmotion.Trim().ToLowerInvariant();
-            if (!TryMapEmotion(key, out ExpressionPreset preset))
-            {
-                return;
-            }
-
-            if (preset == ExpressionPreset.neutral)
-            {
-                _hasActiveEmotion = false;
-                expressionController.SetExpression(ExpressionPreset.neutral, 0f);
-                return;
-            }
-
-            expressionController.SetExpression(preset, expressionWeight);
-            _resetTimer = holdDurationSeconds;
-            _hasActiveEmotion = true;
-            Debug.Log($"[AiExpression] Biểu cảm: {preset} ({expressionWeight:F2})");
+            FinalizeDialogueEmotion(rawEmotion, 40);
         }
 
-        private static bool TryMapEmotion(string emotion, out ExpressionPreset preset)
+        private void HandleMemoryChanged(MemoryData _)
         {
-            switch (emotion)
+            ApplyBaselineMoodFromMemory();
+        }
+
+        private void ApplyBaselineMoodFromMemory()
+        {
+            if (expressionController == null || memoryManager == null || memoryManager.Data == null || baseMoodMaxWeight <= 0.01f)
             {
-                case "neutral":
-                case "normal":
-                    preset = ExpressionPreset.neutral;
-                    return true;
-                case "happy":
-                case "joy":
-                case "smile":
-                    preset = ExpressionPreset.happy;
-                    return true;
-                case "relaxed":
-                case "calm":
-                    preset = ExpressionPreset.relaxed;
-                    return true;
-                case "surprised":
-                case "surprise":
-                    preset = ExpressionPreset.surprised;
-                    return true;
-                case "sad":
-                case "sorrow":
-                    preset = ExpressionPreset.sad;
-                    return true;
-                case "angry":
-                case "mad":
-                    preset = ExpressionPreset.angry;
-                    return true;
-                default:
-                    preset = ExpressionPreset.neutral;
-                    return false;
+                return;
+            }
+
+            MemoryData data = memoryManager.Data;
+            if (!AiContractConstants.TryParseEmotionPreset(data.currentMood, out ExpressionPreset moodPreset))
+            {
+                moodPreset = ExpressionPreset.neutral;
+            }
+
+            if (moodPreset == ExpressionPreset.neutral && data.affinity >= 60)
+            {
+                float warmWeight = Mathf.Lerp(0.10f, baseMoodMaxWeight, Mathf.InverseLerp(60f, 100f, data.affinity));
+                expressionController.SetLayeredExpression(ExpressionLayer.BaseMood, ExpressionPreset.relaxed, warmWeight, 0f);
+                return;
+            }
+
+            if (moodPreset == ExpressionPreset.happy || moodPreset == ExpressionPreset.relaxed)
+            {
+                float subtleWeight = Mathf.Lerp(0.12f, baseMoodMaxWeight, Mathf.InverseLerp(20f, 100f, data.affinity));
+                expressionController.SetLayeredExpression(ExpressionLayer.BaseMood, moodPreset, subtleWeight, 0f);
+            }
+            else if (moodPreset == ExpressionPreset.sad)
+            {
+                expressionController.SetLayeredExpression(ExpressionLayer.BaseMood, ExpressionPreset.sad, 0.16f, 0f);
+            }
+            else
+            {
+                expressionController.ClearLayer(ExpressionLayer.BaseMood);
             }
         }
     }

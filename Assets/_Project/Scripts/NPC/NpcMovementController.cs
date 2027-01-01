@@ -14,8 +14,8 @@ namespace NeverBeAlone.NPC
     }
 
     /// <summary>
-    /// Controls NPC NavMesh movement with explicit state tracking and completion/failure events.
-    /// Ready to be driven by direct gameplay scripts now and ActionExecutor in Phase 6.
+    /// Controls NPC NavMesh movement with explicit state tracking, completion/failure events,
+    /// and smooth post-arrival / conversational horizontal body orientation.
     /// </summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(NavMeshAgent))]
@@ -23,15 +23,21 @@ namespace NeverBeAlone.NPC
     {
         [SerializeField, Min(0.05f)] private float defaultStoppingDistance = 0.25f;
         [SerializeField, Min(1f)] private float movementTimeoutSeconds = 20f;
+        [SerializeField, Min(60f)] private float idleTurnSpeedDegrees = 300f;
 
         private NavMeshAgent _agent;
         private MovementState _state = MovementState.Idle;
         private string _activeTargetId;
+        private Vector3 _currentDestination;
         private float _moveElapsed;
         private NavMeshPath _validationPath;
 
+        private bool _hasFacingTarget;
+        private Vector3 _desiredFacingWorldPoint;
+
         public MovementState State => _state;
         public string ActiveTargetId => _activeTargetId;
+        public Vector3 CurrentDestination => _currentDestination;
         public bool IsMoving => _state == MovementState.Moving;
 
         public event Action<string> OnArrived;
@@ -48,6 +54,7 @@ namespace NeverBeAlone.NPC
         {
             if (_state != MovementState.Moving)
             {
+                UpdateIdleFacing(Time.deltaTime);
                 return;
             }
 
@@ -85,6 +92,27 @@ namespace NeverBeAlone.NPC
             }
         }
 
+        /// <summary>
+        /// Smoothly rotates Anna on the horizontal XZ plane to face a target world position while stationary.
+        /// </summary>
+        public void FaceTowards(Vector3 worldPoint)
+        {
+            Vector3 flatDelta = worldPoint - transform.position;
+            flatDelta.y = 0f;
+            if (flatDelta.sqrMagnitude < 0.0025f)
+            {
+                return;
+            }
+
+            _desiredFacingWorldPoint = worldPoint;
+            _hasFacingTarget = true;
+        }
+
+        public void ClearFacingTarget()
+        {
+            _hasFacingTarget = false;
+        }
+
         public bool MoveTo(InteractionTarget target)
         {
             if (target == null)
@@ -117,7 +145,9 @@ namespace NeverBeAlone.NPC
                 return false;
             }
 
+            _hasFacingTarget = false;
             _activeTargetId = targetId;
+            _currentDestination = hit.position;
             _moveElapsed = 0f;
             _agent.stoppingDistance = stoppingDistance > 0f ? stoppingDistance : defaultStoppingDistance;
             _agent.SetDestination(hit.position);
@@ -135,6 +165,32 @@ namespace NeverBeAlone.NPC
             _state = MovementState.Idle;
             _activeTargetId = null;
             _moveElapsed = 0f;
+            _hasFacingTarget = false;
+        }
+
+        private void UpdateIdleFacing(float deltaTime)
+        {
+            if (!_hasFacingTarget)
+            {
+                return;
+            }
+
+            Vector3 flatDir = _desiredFacingWorldPoint - transform.position;
+            flatDir.y = 0f;
+            if (flatDir.sqrMagnitude < 0.0025f)
+            {
+                _hasFacingTarget = false;
+                return;
+            }
+
+            Quaternion targetRot = Quaternion.LookRotation(flatDir.normalized, Vector3.up);
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, targetRot, idleTurnSpeedDegrees * deltaTime);
+
+            if (Quaternion.Angle(transform.rotation, targetRot) <= 1.2f)
+            {
+                transform.rotation = targetRot;
+                _hasFacingTarget = false;
+            }
         }
 
         private void FailMovement(string errorCode, string message)
@@ -146,6 +202,7 @@ namespace NeverBeAlone.NPC
             }
 
             _state = MovementState.Failed;
+            _hasFacingTarget = false;
             Debug.LogWarning($"[NpcMovement] {errorCode}: {message}");
             OnMovementFailed?.Invoke(failedTarget, $"{errorCode}: {message}");
         }

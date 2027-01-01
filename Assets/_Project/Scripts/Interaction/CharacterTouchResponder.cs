@@ -5,8 +5,8 @@ using NeverBeAlone.Character;
 namespace NeverBeAlone.Interaction
 {
     /// <summary>
-    /// Handles immediate visual feedback (BlendShape + LookAt) for direct player touch events
-    /// without invoking the LLM on every tap or swipe.
+    /// Handles immediate visual feedback (TouchReaction expression layer + LookAt) for direct player touch events
+    /// without invoking the LLM on every tap or swipe. Automatically yields back to underlying dialogue/base mood.
     /// </summary>
     [DisallowMultipleComponent]
     public class CharacterTouchResponder : MonoBehaviour
@@ -17,11 +17,10 @@ namespace NeverBeAlone.Interaction
         [SerializeField] private CharacterLookAtController lookAtController;
 
         [Header("Reaction Durations (Seconds)")]
-        [SerializeField, Min(0.2f)] private float defaultReactionDuration = 1.6f;
-        [SerializeField, Min(0.2f)] private float headPatReactionDuration = 2.2f;
+        [SerializeField, Min(0.2f)] private float defaultReactionDuration = 1.8f;
+        [SerializeField, Min(0.2f)] private float headPatReactionDuration = 2.5f;
 
-        private float _resetTimer;
-        private bool _isReacting;
+        private CharacterAttentionController _attentionController;
 
         private void Awake()
         {
@@ -34,6 +33,8 @@ namespace NeverBeAlone.Interaction
             {
                 lookAtController = GetComponent<CharacterLookAtController>();
             }
+
+            _attentionController = GetComponent<CharacterAttentionController>();
         }
 
         private void OnEnable()
@@ -52,24 +53,6 @@ namespace NeverBeAlone.Interaction
             }
         }
 
-        private void Update()
-        {
-            if (!_isReacting)
-            {
-                return;
-            }
-
-            _resetTimer -= Time.deltaTime;
-            if (_resetTimer <= 0f)
-            {
-                _isReacting = false;
-                if (expressionController != null)
-                {
-                    expressionController.SetExpression(ExpressionPreset.neutral, 0f);
-                }
-            }
-        }
-
         public void HandleInteraction(CharacterHitboxZone zone, PlayerInteractionEvent evt)
         {
             if (zone == null || zone.CharacterRoot != transform)
@@ -77,7 +60,16 @@ namespace NeverBeAlone.Interaction
                 return;
             }
 
-            if (lookAtController != null)
+            if (_attentionController == null)
+            {
+                _attentionController = GetComponent<CharacterAttentionController>();
+            }
+
+            if (_attentionController != null)
+            {
+                _attentionController.FocusOnPlayer(3.5f, turnBodySubtly: true);
+            }
+            else if (lookAtController != null)
             {
                 lookAtController.ResetToDefaultTarget();
             }
@@ -88,36 +80,44 @@ namespace NeverBeAlone.Interaction
             }
 
             bool isSwipe = evt.interactionType == "swipe";
+            float weightBoost = Mathf.Lerp(0.8f, 0.96f, evt.intensity);
+
             switch (zone.Zone)
             {
                 case TouchZone.Head:
-                    expressionController.SetExpression(isSwipe ? ExpressionPreset.relaxed : ExpressionPreset.happy, 0.9f);
-                    StartResetTimer(isSwipe ? headPatReactionDuration : defaultReactionDuration);
+                    expressionController.SetLayeredExpression(
+                        ExpressionLayer.TouchReaction,
+                        isSwipe ? ExpressionPreset.relaxed : ExpressionPreset.happy,
+                        weightBoost,
+                        isSwipe ? headPatReactionDuration : defaultReactionDuration);
                     break;
 
                 case TouchZone.LeftShoulder:
                 case TouchZone.RightShoulder:
-                    expressionController.SetExpression(ExpressionPreset.surprised, 0.85f);
-                    StartResetTimer(defaultReactionDuration);
+                    expressionController.SetLayeredExpression(
+                        ExpressionLayer.TouchReaction,
+                        ExpressionPreset.surprised,
+                        0.85f,
+                        defaultReactionDuration);
                     break;
 
                 case TouchZone.LeftHand:
                 case TouchZone.RightHand:
-                    expressionController.SetExpression(ExpressionPreset.happy, 0.75f);
-                    StartResetTimer(defaultReactionDuration);
+                    expressionController.SetLayeredExpression(
+                        ExpressionLayer.TouchReaction,
+                        isSwipe ? ExpressionPreset.relaxed : ExpressionPreset.happy,
+                        0.82f,
+                        defaultReactionDuration);
                     break;
 
                 default:
-                    expressionController.SetExpression(ExpressionPreset.surprised, 0.7f);
-                    StartResetTimer(defaultReactionDuration);
+                    expressionController.SetLayeredExpression(
+                        ExpressionLayer.TouchReaction,
+                        ExpressionPreset.surprised,
+                        0.72f,
+                        defaultReactionDuration);
                     break;
             }
-        }
-
-        private void StartResetTimer(float duration)
-        {
-            _resetTimer = duration;
-            _isReacting = true;
         }
     }
 }
