@@ -24,10 +24,19 @@ namespace NeverBeAlone.NPC
         public WorldItem HeldItem => _heldItem;
         public bool IsHoldingItem => _heldItem != null;
         public Transform HoldAnchor => _holdAnchor;
+        public float MaxPickupRange => maxPickupRange;
 
         private void Awake()
         {
             InitializeHoldAnchor();
+        }
+
+        public bool IsWithinReachXZ(Vector3 worldPosition, out float distance)
+        {
+            Vector2 npcPosXZ = new Vector2(transform.position.x, transform.position.z);
+            Vector2 targetPosXZ = new Vector2(worldPosition.x, worldPosition.z);
+            distance = Vector2.Distance(npcPosXZ, targetPosXZ);
+            return distance <= maxPickupRange;
         }
 
         public bool TryPickUp(WorldItem item, out string errorCode, out string errorMessage)
@@ -49,15 +58,13 @@ namespace NeverBeAlone.NPC
             if (!item.CanBePickedUp)
             {
                 errorCode = "ITEM_UNAVAILABLE";
-                errorMessage = $"Vật phẩm '{item.ItemId}' không ở trạng thái InWorld (hiện tại: {item.State}).";
+                errorMessage = item.State == ItemState.HeldByPlayer
+                    ? $"Vật phẩm '{item.ItemId}' đang ở tay người chơi, NPC không thể tự ý lấy."
+                    : $"Vật phẩm '{item.ItemId}' không thể nhặt (trạng thái hiện tại: {item.State}).";
                 return false;
             }
 
-            // Use horizontal XZ distance so table height does not distort standing reach.
-            Vector2 npcPosXZ = new Vector2(transform.position.x, transform.position.z);
-            Vector2 itemPosXZ = new Vector2(item.transform.position.x, item.transform.position.z);
-            float distance = Vector2.Distance(npcPosXZ, itemPosXZ);
-            if (distance > maxPickupRange)
+            if (!IsWithinReachXZ(item.transform.position, out float distance))
             {
                 errorCode = "ITEM_OUT_OF_REACH";
                 errorMessage = $"Vật phẩm '{item.ItemId}' nằm ngoài tầm với ({distance:F2}m > {maxPickupRange:F2}m).";
@@ -90,6 +97,13 @@ namespace NeverBeAlone.NPC
                 return false;
             }
 
+            if (!IsWithinReachXZ(surface.PlacePoint.position, out float distance))
+            {
+                errorCode = "SURFACE_OUT_OF_REACH";
+                errorMessage = $"Bề mặt '{surface.SurfaceId}' nằm ngoài tầm với ({distance:F2}m > {maxPickupRange:F2}m). Hãy move_to trước.";
+                return false;
+            }
+
             WorldItem item = _heldItem;
             _heldItem = null;
 
@@ -101,12 +115,20 @@ namespace NeverBeAlone.NPC
             return true;
         }
 
-        public bool TryGiveToPlayer(Transform playerReceiveAnchor, out string errorCode, out string errorMessage)
+        public bool TryGiveToPlayer(Transform playerReceiveAnchor, out string errorCode, out string errorMessage, string expectedItemId = null)
         {
             if (_heldItem == null)
             {
                 errorCode = "NO_HELD_ITEM";
                 errorMessage = "NPC hiện không cầm vật phẩm nào.";
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(expectedItemId) &&
+                !string.Equals(_heldItem.ItemId, expectedItemId.Trim(), System.StringComparison.OrdinalIgnoreCase))
+            {
+                errorCode = "WRONG_HELD_ITEM";
+                errorMessage = $"NPC đang cầm '{_heldItem.ItemId}', không phải '{expectedItemId}'.";
                 return false;
             }
 

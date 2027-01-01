@@ -713,10 +713,14 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ff0a5604b1e1ad1499a792b603f7d6b2, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.Items.WorldItem
-  definition: {fileID: 0}
+  definition: {fileID: 11400000, guid: bf0cc3880b841ef4098f516378a1b7a6, type: 2}
   overrideItemId: cup_01
   initialState: 0
   initialLocationId: room
+  conditionStatus: "s\u1EA1ch s\u1EBD"
+  conditionLevel: 1
+  fallbackAppearance: "chi\u1EBFc c\u1ED1c h\xECnh tr\u1EE5 m\xE0u x\xE1m"
+  fallbackFunction: "d\xF9ng \u0111\u1EC3 c\u1EA7m, u\u1ED1ng n\u01B0\u1EDBc ho\u1EB7c \u0111\u1EB7t l\xEAn b\xE0n"
 --- !u!54 &417144893
 Rigidbody:
   m_ObjectHideFlags: 0
@@ -1664,6 +1668,7 @@ GameObject:
   - component: {fileID: 1505922441}
   - component: {fileID: 1505922440}
   - component: {fileID: 1505922439}
+  - component: {fileID: 1505922443}
   m_Layer: 0
   m_Name: RoomSystems
   m_TagString: Untagged
@@ -1837,6 +1842,7 @@ MonoBehaviour:
   promptBuilder: {fileID: 1505922441}
   actionExecutor: {fileID: 1505922442}
   interactionDetector: {fileID: 1505922438}
+  surfacePlaceController: {fileID: 1505922443}
   maxHistoryMessages: 8
 --- !u!114 &1505922441
 MonoBehaviour:
@@ -1874,6 +1880,24 @@ MonoBehaviour:
   equipmentManager: {fileID: 621380772}
   playerReceiveAnchor: {fileID: 1998884829}
   actionTimeoutSeconds: 22
+--- !u!114 &1505922443
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1505922430}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8b9958c61a1fa5f49b5fba18c8744c0e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.Interaction.PlayerSurfacePlaceController
+  targetCamera: {fileID: 961739752}
+  itemRegistry: {fileID: 1505922434}
+  maxRayDistance: 15
+  surfaceLayerMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
 --- !u!1 &1566994389
 GameObject:
   m_ObjectHideFlags: 0
@@ -2235,6 +2259,10 @@ MonoBehaviour:
   overrideItemId: 
   initialState: 0
   initialLocationId: room
+  conditionStatus: 
+  conditionLevel: 1
+  fallbackAppearance: 
+  fallbackFunction: 
 --- !u!54 &2056687094
 Rigidbody:
   m_ObjectHideFlags: 0

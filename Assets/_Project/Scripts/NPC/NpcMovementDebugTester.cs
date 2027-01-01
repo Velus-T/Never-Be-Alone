@@ -22,6 +22,11 @@ namespace NeverBeAlone.NPC
                 return;
             }
 
+            if (GUIUtility.keyboardControl != 0)
+            {
+                return;
+            }
+
             if (Keyboard.current.digit1Key.wasPressedThisFrame)
             {
                 TryMoveTo(firstTargetId);

@@ -24,6 +24,11 @@ namespace NeverBeAlone.NPC
                 return;
             }
 
+            if (GUIUtility.keyboardControl != 0)
+            {
+                return;
+            }
+
             if (Keyboard.current.eKey.wasPressedThisFrame)
             {
                 TryPickUpTestItem();

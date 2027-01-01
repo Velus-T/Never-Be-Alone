@@ -14,6 +14,12 @@ namespace NeverBeAlone.Items
         [SerializeField] private ItemState initialState = ItemState.InWorld;
         [SerializeField] private string initialLocationId = "room";
 
+        [Header("Runtime Condition (AI Readable)")]
+        [SerializeField] private string conditionStatus = string.Empty;
+        [SerializeField, Range(0f, 1f)] private float conditionLevel = 1f;
+        [SerializeField] private string fallbackAppearance = string.Empty;
+        [SerializeField] private string fallbackFunction = string.Empty;
+
         private Rigidbody _rigidbody;
         private Collider[] _colliders;
         private ItemState _state;
@@ -31,7 +37,29 @@ namespace NeverBeAlone.Items
         public string CurrentHolder => _currentHolder;
         public string CurrentLocationId => _currentLocationId;
 
+        public string Appearance => !string.IsNullOrWhiteSpace(fallbackAppearance)
+            ? fallbackAppearance
+            : (definition != null ? definition.Appearance : string.Empty);
+
+        public string FunctionDescription => !string.IsNullOrWhiteSpace(fallbackFunction)
+            ? fallbackFunction
+            : (definition != null ? definition.FunctionDescription : string.Empty);
+
+        public string ConditionStatus => !string.IsNullOrWhiteSpace(conditionStatus)
+            ? conditionStatus
+            : (definition != null && !string.IsNullOrWhiteSpace(definition.DefaultConditionStatus)
+                ? definition.DefaultConditionStatus
+                : "bình thường");
+
+        public float ConditionLevel => conditionLevel;
+
         public bool CanBePickedUp => _state == ItemState.InWorld;
+
+        public void SetCondition(string status, float level)
+        {
+            conditionStatus = status;
+            conditionLevel = Mathf.Clamp01(level);
+        }
 
         private void Awake()
         {
@@ -39,6 +67,11 @@ namespace NeverBeAlone.Items
             _colliders = GetComponentsInChildren<Collider>(true);
             _state = initialState;
             _currentLocationId = initialLocationId;
+            if (definition != null && string.IsNullOrWhiteSpace(conditionStatus))
+            {
+                conditionStatus = definition.DefaultConditionStatus;
+                conditionLevel = definition.DefaultConditionLevel;
+            }
             ApplyPhysicsForState(_state);
         }
 

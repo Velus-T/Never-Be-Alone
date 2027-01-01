@@ -26,6 +26,7 @@ namespace NeverBeAlone.AI
         [SerializeField] private PromptBuilder promptBuilder;
         [SerializeField] private ActionExecutor actionExecutor;
         [SerializeField] private DirectInteractionDetector interactionDetector;
+        [SerializeField] private PlayerSurfacePlaceController surfacePlaceController;
 
         [Header("Memory")]
         [SerializeField, Min(2)] private int maxHistoryMessages = 8;
@@ -52,6 +53,11 @@ namespace NeverBeAlone.AI
             {
                 interactionDetector.OnInteractionDetected += HandlePlayerTouch;
             }
+
+            if (surfacePlaceController != null)
+            {
+                surfacePlaceController.OnPlayerPlacedItem += HandlePlayerPlacedItem;
+            }
         }
 
         private void OnDisable()
@@ -64,6 +70,11 @@ namespace NeverBeAlone.AI
             if (interactionDetector != null)
             {
                 interactionDetector.OnInteractionDetected -= HandlePlayerTouch;
+            }
+
+            if (surfacePlaceController != null)
+            {
+                surfacePlaceController.OnPlayerPlacedItem -= HandlePlayerPlacedItem;
             }
         }
 
@@ -97,6 +108,8 @@ namespace NeverBeAlone.AI
                     OnError?.Invoke("Phản hồi từ Ollama bị rỗng.");
                     return;
                 }
+
+                Debug.Log($"[LocalLlmClient] Raw JSON: {assistantContent}");
 
                 LlmDecisionPayload decision = ParseDecision(assistantContent);
                 string replyText = !string.IsNullOrWhiteSpace(decision.reply)
@@ -220,6 +233,16 @@ namespace NeverBeAlone.AI
         private void HandlePlayerTouch(CharacterHitboxZone zone, PlayerInteractionEvent evt)
         {
             _lastTouchSummary = $"Người chơi vừa {evt.interactionType} vào {evt.targetZone} (mức độ {evt.intensity:F2}).";
+        }
+
+        private void HandlePlayerPlacedItem(NeverBeAlone.Items.WorldItem item, NeverBeAlone.Environment.PlaceSurface surface)
+        {
+            if (item == null || surface == null)
+            {
+                return;
+            }
+
+            _lastActionSummary = $"Người chơi vừa tự đặt '{item.ItemId}' ({item.DisplayName}) lại lên '{surface.SurfaceId}'.";
         }
 
         [Serializable]

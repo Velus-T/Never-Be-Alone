@@ -50,6 +50,14 @@ namespace NeverBeAlone.Items
         [SerializeField] private Vector3 equippedLocalPosition;
         [SerializeField] private Vector3 equippedLocalEulerAngles;
 
+        [Header("AI Metadata (Optional)")]
+        [TextArea(1, 3)]
+        [SerializeField] private string appearance = string.Empty;
+        [TextArea(1, 3)]
+        [SerializeField] private string functionDescription = string.Empty;
+        [SerializeField] private string defaultConditionStatus = "bình thường";
+        [SerializeField, Range(0f, 1f)] private float defaultConditionLevel = 1f;
+
         public string ItemId => itemId;
         public string DisplayName => displayName;
         public ItemType Type => itemType;
@@ -57,5 +65,9 @@ namespace NeverBeAlone.Items
         public GameObject WorldPrefab => worldPrefab;
         public Vector3 EquippedLocalPosition => equippedLocalPosition;
         public Vector3 EquippedLocalEulerAngles => equippedLocalEulerAngles;
+        public string Appearance => appearance;
+        public string FunctionDescription => functionDescription;
+        public string DefaultConditionStatus => defaultConditionStatus;
+        public float DefaultConditionLevel => defaultConditionLevel;
     }
 }

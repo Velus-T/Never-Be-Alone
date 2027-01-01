@@ -8,8 +8,8 @@ using NeverBeAlone.NPC;
 namespace NeverBeAlone.AI
 {
     /// <summary>
-    /// Builds the system prompt for the Local LLM containing current world context
-    /// and the strict JSON schema for the 6 whitelisted MVP functions.
+    /// Builds the system prompt for the Local LLM containing current world context,
+    /// strict 6-function schema, and concise multi-step rules tailored for compact 3B models.
     /// </summary>
     public class PromptBuilder : MonoBehaviour
     {
@@ -25,21 +25,29 @@ namespace NeverBeAlone.AI
             StringBuilder sb = new StringBuilder();
             sb.AppendLine(characterPersona);
             sb.AppendLine();
-            sb.AppendLine("BẮT BUỘC chỉ trả về MỘT đối tượng JSON hợp lệ theo đúng cấu trúc sau (không thêm markdown hay văn bản ngoài JSON):");
-            sb.AppendLine("{");
-            sb.AppendLine("  \"reply\": \"câu trả lời tự nhiên cho người chơi\",");
-            sb.AppendLine("  \"actions\": [");
-            sb.AppendLine("    { \"functionName\": \"tên_hàm\", \"targetId\": \"\", \"itemId\": \"\", \"surfaceId\": \"\", \"slotOrItemId\": \"\" }");
-            sb.AppendLine("  ]");
-            sb.AppendLine("}");
+            sb.AppendLine("BẮT BUỘC chỉ trả về MỘT đối tượng JSON hợp lệ (không markdown, không giải thích ngoài JSON):");
+            sb.AppendLine("{\"reply\":\"câu trả lời ngắn\",\"actions\":[{\"functionName\":\"tên_hàm\",\"targetId\":\"\",\"itemId\":\"\",\"surfaceId\":\"\",\"slotOrItemId\":\"\"}]}");
             sb.AppendLine();
-            sb.AppendLine("CHỈ ĐƯỢC dùng đúng 6 hàm sau trong mảng actions (nếu chỉ trò chuyện thì để actions là []):");
-            sb.AppendLine("1. move_to (dùng targetId)");
-            sb.AppendLine("2. pick_up (dùng itemId — nếu đồ ở xa hãy move_to trước rồi mới pick_up)");
-            sb.AppendLine("3. put_down (dùng surfaceId)");
-            sb.AppendLine("4. give_to_player (không cần tham số)");
-            sb.AppendLine("5. equip_item (dùng itemId)");
-            sb.AppendLine("6. unequip_item (dùng slotOrItemId)");
+            sb.AppendLine("CHỈ ĐƯỢC dùng đúng 6 hàm:");
+            sb.AppendLine("1. move_to(targetId)");
+            sb.AppendLine("2. pick_up(itemId)");
+            sb.AppendLine("3. put_down(surfaceId)");
+            sb.AppendLine("4. give_to_player(itemId tuỳ chọn để kiểm tra đúng món đồ cần đưa)");
+            sb.AppendLine("5. equip_item(itemId)");
+            sb.AppendLine("6. unequip_item(slotOrItemId)");
+            sb.AppendLine();
+            sb.AppendLine("QUY TẮC BẮT BUỘC:");
+            sb.AppendLine("- Trước khi pick_up, put_down hoặc equip_item đồ ở bàn (InWorld), LUÔN gọi move_to(targetId: \"table_main\") trước.");
+            sb.AppendLine("- KHÔNG BAO GIỜ gọi put_down khi tay NPC đang TRỐNG.");
+            sb.AppendLine("- Cốc (cup_01) chỉ cầm/đặt/đưa, KHÔNG thể equip_item. Mũ (hat_01) có thể cầm/đặt/đưa/đội/tháo.");
+            sb.AppendLine("- Nếu chỉ trò chuyện, để \"actions\": [].");
+            sb.AppendLine();
+            sb.AppendLine("VÍ DỤ:");
+            sb.AppendLine("- \"Cầm cốc lên\" (cốc InWorld) -> {\"reply\":\"Em lấy cốc ngay!\",\"actions\":[{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"pick_up\",\"itemId\":\"cup_01\"}]}");
+            sb.AppendLine("- \"Đưa mũ cho anh\" (mũ InWorld) -> {\"reply\":\"Em lấy mũ cho anh ngay!\",\"actions\":[{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"pick_up\",\"itemId\":\"hat_01\"},{\"functionName\":\"give_to_player\",\"itemId\":\"hat_01\"}]}");
+            sb.AppendLine("- \"Đội mũ lên\" (mũ InWorld) -> {\"reply\":\"Em đội mũ ngay nhé!\",\"actions\":[{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"equip_item\",\"itemId\":\"hat_01\"}]}");
+            sb.AppendLine("- \"Đặt lại mũ lên bàn\" (mũ Equipped) -> {\"reply\":\"Em tháo mũ đặt lên bàn đây.\",\"actions\":[{\"functionName\":\"unequip_item\",\"slotOrItemId\":\"hat_01\"},{\"functionName\":\"move_to\",\"targetId\":\"table_main\"},{\"functionName\":\"put_down\",\"surfaceId\":\"table_main\"}]}");
+            sb.AppendLine("- \"Đưa mũ cho anh\" (mũ Equipped) -> {\"reply\":\"Để em tháo mũ đưa anh nhé.\",\"actions\":[{\"functionName\":\"unequip_item\",\"slotOrItemId\":\"hat_01\"},{\"functionName\":\"give_to_player\",\"itemId\":\"hat_01\"}]}");
             sb.AppendLine();
             sb.AppendLine("TRẠNG THÁI THẾ GIỚI HIỆN TẠI:");
 
@@ -53,23 +61,61 @@ namespace NeverBeAlone.AI
                 sb.AppendLine("- surfaceId hợp lệ: " + string.Join(", ", actionExecutor.GetAllSurfaceIds()));
             }
 
+            System.Collections.Generic.List<string> inWorldItems = new System.Collections.Generic.List<string>();
+            System.Collections.Generic.List<string> equippedItems = new System.Collections.Generic.List<string>();
+            System.Collections.Generic.List<string> playerHeldItems = new System.Collections.Generic.List<string>();
+
             if (itemRegistry != null)
             {
-                sb.Append("- itemId hiện có: ");
                 foreach (string id in itemRegistry.GetAllItemIds())
                 {
-                    if (itemRegistry.TryGetItem(id, out WorldItem item))
+                    if (!itemRegistry.TryGetItem(id, out WorldItem item))
                     {
-                        sb.Append($"{id} ({item.ItemType}, {item.State}); ");
+                        continue;
+                    }
+
+                    string label = FormatItemForAi(item);
+                    switch (item.State)
+                    {
+                        case ItemState.InWorld:
+                            inWorldItems.Add(label);
+                            break;
+                        case ItemState.Equipped:
+                            equippedItems.Add(label);
+                            break;
+                        case ItemState.HeldByPlayer:
+                            playerHeldItems.Add(label);
+                            break;
                     }
                 }
-                sb.AppendLine();
             }
 
-            string held = handController != null && handController.IsHoldingItem
-                ? handController.HeldItem.ItemId
-                : "không có";
-            sb.AppendLine($"- Đang cầm trên tay: {held}");
+            sb.AppendLine("- Đang ở trên bàn (InWorld): " + (inWorldItems.Count > 0 ? string.Join("; ", inWorldItems) : "không có"));
+            sb.AppendLine("- Đang đội/mặc trên người NPC (Equipped): " + (equippedItems.Count > 0 ? string.Join("; ", equippedItems) : "không có"));
+
+            if (playerHeldItems.Count > 0)
+            {
+                sb.AppendLine("- Đang trên tay người chơi (HeldByPlayer): " + string.Join("; ", playerHeldItems));
+                sb.AppendLine("- CẤM tương tác với món HeldByPlayer trên: nếu người chơi nhắc tới, để \"actions\": [] và trả lời lịch sự rằng bạn đang cầm món đó.");
+            }
+            else
+            {
+                sb.AppendLine("- Đang trên tay người chơi: không có.");
+            }
+
+            bool isHolding = handController != null && handController.IsHoldingItem;
+            if (isHolding)
+            {
+                string heldId = handController.HeldItem.ItemId;
+                sb.AppendLine($"- Đang trên tay NPC (HeldByNpc): {heldId} ({handController.HeldItem.DisplayName})");
+                sb.AppendLine($"- Nếu người chơi xin {heldId}: CHỈ gọi give_to_player(\"{heldId}\"), KHÔNG gọi pick_up.");
+                sb.AppendLine($"- Nếu người chơi bảo đặt {heldId} lên bàn: move_to(\"table_main\") -> put_down(\"table_main\").");
+                sb.AppendLine($"- Chỉ khi cần thao tác MÓN KHÁC {heldId}: move_to(\"table_main\") -> put_down(\"table_main\") trước.");
+            }
+            else
+            {
+                sb.AppendLine("- Đang trên tay NPC (HeldByNpc): TRỐNG (cấm gọi put_down nếu chưa nhặt/tháo đồ).");
+            }
 
             if (!string.IsNullOrWhiteSpace(lastActionSummary))
             {
@@ -82,6 +128,38 @@ namespace NeverBeAlone.AI
             }
 
             return sb.ToString();
+        }
+
+        private static string FormatItemForAi(WorldItem item)
+        {
+            StringBuilder itemSb = new StringBuilder();
+            itemSb.Append($"{item.ItemId} (tên: {item.DisplayName}, loại: {item.ItemType}");
+
+            if (item.Slot != EquipmentSlot.None)
+            {
+                itemSb.Append($", vị trí trang bị: {item.Slot}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(item.CurrentLocationId))
+            {
+                itemSb.Append($", đang ở: {item.CurrentLocationId}");
+            }
+
+            int levelPercent = Mathf.RoundToInt(item.ConditionLevel * 100f);
+            itemSb.Append($", tình trạng: {item.ConditionStatus} {levelPercent}%");
+
+            if (!string.IsNullOrWhiteSpace(item.Appearance))
+            {
+                itemSb.Append($", hình dáng: {item.Appearance}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(item.FunctionDescription))
+            {
+                itemSb.Append($", chức năng: {item.FunctionDescription}");
+            }
+
+            itemSb.Append(')');
+            return itemSb.ToString();
         }
     }
 }

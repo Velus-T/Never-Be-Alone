@@ -224,6 +224,13 @@ namespace NeverBeAlone.ActionSystem
                 return;
             }
 
+            // Idempotent guard: if Anna is already holding the exact requested item, let chained actions proceed (e.g. give_to_player).
+            if (handController.HeldItem == item)
+            {
+                FinishActive(ActionStatus.Completed, $"Đã đang cầm '{item.ItemId}'.");
+                return;
+            }
+
             _activeStatus = ActionStatus.Running;
             if (handController.TryPickUp(item, out string errorCode, out string errorMessage))
             {
@@ -273,7 +280,7 @@ namespace NeverBeAlone.ActionSystem
             }
 
             _activeStatus = ActionStatus.Running;
-            if (handController.TryGiveToPlayer(playerReceiveAnchor, out string errorCode, out string errorMessage))
+            if (handController.TryGiveToPlayer(playerReceiveAnchor, out string errorCode, out string errorMessage, cmd.itemId))
             {
                 FinishActive(ActionStatus.Completed, "Đã đưa vật phẩm cho người chơi.");
             }
@@ -360,6 +367,19 @@ namespace NeverBeAlone.ActionSystem
 
             ActionResult payload = ActionResult.Create(finished, status, result, errorCode, message, duration);
             EmitResult(payload);
+
+            // Prevent subsequent chained steps (e.g. put_down / give_to_player) from running on the wrong item after a failure.
+            if (status == ActionStatus.Failed && _queue.Count > 0)
+            {
+                string failedFn = finished != null ? finished.functionName : "unknown";
+                string cancelReason = $"Hủy do bước trước '{failedFn}' thất bại ({errorCode}).";
+                while (_queue.Count > 0)
+                {
+                    ActionCommand dropped = _queue.Dequeue();
+                    EmitResult(ActionResult.Create(dropped, ActionStatus.Cancelled, "", "PREVIOUS_ACTION_FAILED", cancelReason));
+                }
+                return;
+            }
 
             TryStartNextCommand();
         }

@@ -13,9 +13,13 @@ MonoBehaviour:
   m_Name: Def_Hat_01
   m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.Items.ItemDefinition
   itemId: hat_01
-  displayName: Test Hat
+  displayName: "M\u0169"
   itemType: 1
   equipmentSlot: 1
   worldPrefab: {fileID: 0}
   equippedLocalPosition: {x: 0, y: 0.22, z: 0}
   equippedLocalEulerAngles: {x: 0, y: 0, z: 0}
+  appearance: "chi\u1EBFc m\u0169 ph\u1EE5 ki\u1EC7n \u0111\u1ED9i tr\xEAn \u0111\u1EA7u"
+  functionDescription: "d\xF9ng \u0111\u1EC3 \u0111\u1ED9i l\xEAn \u0111\u1EA7u, th\xE1o ra, c\u1EA7m, \u0111\u01B0a cho ng\u01B0\u1EDDi ch\u01A1i ho\u1EB7c \u0111\u1EB7t l\xEAn b\xE0n"
+  defaultConditionStatus: "b\xECnh th\u01B0\u1EDDng"
+  defaultConditionLevel: 1

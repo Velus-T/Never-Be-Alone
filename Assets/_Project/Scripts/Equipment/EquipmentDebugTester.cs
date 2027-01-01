@@ -20,6 +20,11 @@ namespace NeverBeAlone.Equipment
                 return;
             }
 
+            if (GUIUtility.keyboardControl != 0)
+            {
+                return;
+            }
+
             if (Keyboard.current.rKey.wasPressedThisFrame)
             {
                 if (!itemRegistry.TryGetItem(testItemId, out WorldItem item))

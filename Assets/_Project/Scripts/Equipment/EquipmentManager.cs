@@ -97,7 +97,18 @@ namespace NeverBeAlone.Equipment
             if (item.State != ItemState.InWorld && item.State != ItemState.HeldByNpc)
             {
                 errorCode = "ITEM_UNAVAILABLE";
-                errorMessage = $"Vật phẩm '{item.ItemId}' không sẵn sàng để trang bị (trạng thái: {item.State}).";
+                errorMessage = item.State == ItemState.HeldByPlayer
+                    ? $"Vật phẩm '{item.ItemId}' đang ở tay người chơi, NPC không thể tự ý trang bị."
+                    : $"Vật phẩm '{item.ItemId}' không sẵn sàng để trang bị (trạng thái: {item.State}).";
+                return false;
+            }
+
+            if (item.State == ItemState.InWorld &&
+                handController != null &&
+                !handController.IsWithinReachXZ(item.transform.position, out float distance))
+            {
+                errorCode = "ITEM_OUT_OF_REACH";
+                errorMessage = $"Vật phẩm '{item.ItemId}' nằm ngoài tầm với ({distance:F2}m > {handController.MaxPickupRange:F2}m). Hãy move_to trước.";
                 return false;
             }
 
