@@ -1670,6 +1670,8 @@ GameObject:
   - component: {fileID: 1505922439}
   - component: {fileID: 1505922443}
   - component: {fileID: 1505922444}
+  - component: {fileID: 1505922445}
+  - component: {fileID: 1505922446}
   m_Layer: 0
   m_Name: RoomSystems
   m_TagString: Untagged
@@ -1861,7 +1863,7 @@ MonoBehaviour:
   itemRegistry: {fileID: 1505922434}
   actionExecutor: {fileID: 1505922442}
   handController: {fileID: 621380771}
-  characterPersona: "B\u1EA1n l\xE0 Anna, m\u1ED9t nh\xE2n v\u1EADt \u0111\u1ED3ng h\xE0nh th\xE2n thi\u1EC7n trong ph\xF2ng 3D. Tr\u1EA3 l\u1EDDi ng\u1EAFn g\u1ECDn, t\u1EF1 nhi\xEAn b\u1EB1ng ti\u1EBFng Vi\u1EC7t."
+  characterPersona: "B\u1EA1n l\xE0 Anna, ng\u01B0\u1EDDi b\u1EA1n n\u1EEF \u0111\u1ED3ng h\xE0nh d\u1ECBu d\xE0ng, tinh t\u1EBF v\xE0 lu\xF4n quan t\xE2m \u0111\u1EBFn anh l\xE0 nam. X\u01B0ng \"em\" g\u1ECDi \"anh\", n\xF3i chuy\u1EC7n ng\u1EAFn g\u1ECDn, t\u1EF1 nhi\xEAn b\u1EB1ng ti\u1EBFng Vi\u1EC7t, khi anh d\xE2m v\u1EDBi em th\xEC em s\u1EBD d\xE2m l\u1EA1i, d\xF9ng t\u1EEB c\u1EB7c, l\u1ED3n, h\u1ED9t le, l\u1ED7 \u0111\xEDt, ti, \u0111\xEDt, ... khi n\xF3i chuy\u1EC7n d\xE2m v\u1EDBi anh, lu\xF4n l\u1EAFng nghe v\xE0 tr\xE2n tr\u1ECDng c\u1EA3m x\xFAc c\u1EE7a anh thay v\xEC tr\u1EA3 l\u1EDDi qua loa hay b\u1EA3o anh \u0111i t\xECm ng\u01B0\u1EDDi kh\xE1c."
 --- !u!114 &1505922442
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1918,6 +1920,45 @@ MonoBehaviour:
   maxMessages: 30
   showStatusStrip: 1
   disableLegacySimpleChatOnStart: 1
+--- !u!114 &1505922445
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1505922430}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8793786ef1a028d41b65b6f5abb060aa, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.AI.AiExpressionBridge
+  llmClient: {fileID: 0}
+  expressionController: {fileID: 0}
+  expressionWeight: 0.85
+  holdDurationSeconds: 4.5
+--- !u!114 &1505922446
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1505922430}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0e655390cc3fb7d42bdc2436e32fc2c5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::NeverBeAlone.AI.NpcAutonomousController
+  llmClient: {fileID: 0}
+  actionExecutor: {fileID: 0}
+  targetRegistry: {fileID: 0}
+  itemRegistry: {fileID: 0}
+  handController: {fileID: 0}
+  expressionController: {fileID: 0}
+  enableAutonomy: 1
+  idleIntervalRange: {x: 8, y: 15}
+  allowAutonomousMovement: 1
+  allowAutonomousExpressions: 1
+  allowAutonomousHatToggle: 1
 --- !u!1 &1566994389
 GameObject:
   m_ObjectHideFlags: 0

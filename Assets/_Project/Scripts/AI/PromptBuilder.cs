@@ -25,8 +25,9 @@ namespace NeverBeAlone.AI
             StringBuilder sb = new StringBuilder();
             sb.AppendLine(characterPersona);
             sb.AppendLine();
-            sb.AppendLine("BẮT BUỘC chỉ trả về MỘT đối tượng JSON hợp lệ (không markdown, không giải thích ngoài JSON):");
-            sb.AppendLine("{\"reply\":\"câu trả lời ngắn\",\"actions\":[{\"functionName\":\"tên_hàm\",\"targetId\":\"\",\"itemId\":\"\",\"surfaceId\":\"\",\"slotOrItemId\":\"\"}]}");
+            sb.AppendLine("BẮT BUỘC chỉ trả về MỘT đối tượng JSON hợp lệ (không markdown, không giải thích ngoài JSON, không được trả {}):");
+            sb.AppendLine("{\"reply\":\"câu trả lời ngắn (bắt buộc)\",\"emotion\":\"neutral\",\"actions\":[{\"functionName\":\"tên_hàm\",\"targetId\":\"\",\"itemId\":\"\",\"surfaceId\":\"\",\"slotOrItemId\":\"\"}]}");
+            sb.AppendLine("emotion hợp lệ: neutral, happy, relaxed, surprised, sad, angry.");
             sb.AppendLine();
             sb.AppendLine("CHỈ ĐƯỢC dùng đúng 6 hàm:");
             sb.AppendLine("1. move_to(targetId)");

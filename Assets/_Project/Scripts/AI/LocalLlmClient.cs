@@ -40,6 +40,7 @@ namespace NeverBeAlone.AI
         public string ModelName => modelName;
 
         public event Action<string> OnReplyReceived;
+        public event Action<string> OnEmotionReceived;
         public event Action<string> OnError;
 
         private void OnEnable()
@@ -112,17 +113,43 @@ namespace NeverBeAlone.AI
                 Debug.Log($"[LocalLlmClient] Raw JSON: {assistantContent}");
 
                 LlmDecisionPayload decision = ParseDecision(assistantContent);
-                string replyText = !string.IsNullOrWhiteSpace(decision.reply)
-                    ? decision.reply
-                    : assistantContent.Trim();
+                string replyText = decision.reply != null ? decision.reply.Trim() : string.Empty;
+                if (string.IsNullOrWhiteSpace(replyText))
+                {
+                    Debug.LogWarning($"[LocalLlmClient] JSON thiếu 'reply', tự thử lại với temperature thấp: {assistantContent}");
+                    string retryJson = await SendChatRequestAsync(userText.Trim(), 0.15f);
+                    if (!string.IsNullOrWhiteSpace(retryJson))
+                    {
+                        OllamaChatResponse retryResp = JsonUtility.FromJson<OllamaChatResponse>(retryJson);
+                        string retryContent = retryResp?.message?.content;
+                        if (!string.IsNullOrWhiteSpace(retryContent))
+                        {
+                            Debug.Log($"[LocalLlmClient] Retry Raw JSON: {retryContent}");
+                            decision = ParseDecision(retryContent);
+                            replyText = decision.reply != null ? decision.reply.Trim() : string.Empty;
+                        }
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(replyText))
+                {
+                    OnError?.Invoke("Anna chưa trả lời kịp (JSON rỗng), anh gửi lại nhé.");
+                    return;
+                }
 
                 AppendHistory("user", userText.Trim());
                 AppendHistory("assistant", replyText);
 
                 OnReplyReceived?.Invoke(replyText);
-
-                if (decision.actions != null && actionExecutor != null)
+                if (!string.IsNullOrWhiteSpace(decision.emotion))
                 {
+                    OnEmotionReceived?.Invoke(decision.emotion);
+                }
+
+                if (decision.actions != null && decision.actions.Length > 0 && actionExecutor != null)
+                {
+                    // Player commands always preempt any ongoing idle/autonomous actions.
+                    actionExecutor.CancelAll();
                     actionExecutor.EnqueueBatch(decision.actions);
                 }
             }
@@ -137,13 +164,25 @@ namespace NeverBeAlone.AI
             }
         }
 
-        private async Task<string> SendChatRequestAsync(string userText)
+        private const string DecisionJsonSchema =
+            "{\"type\":\"object\",\"required\":[\"reply\",\"emotion\",\"actions\"],\"properties\":{" +
+            "\"reply\":{\"type\":\"string\",\"minLength\":1}," +
+            "\"emotion\":{\"type\":\"string\",\"enum\":[\"neutral\",\"happy\",\"relaxed\",\"surprised\",\"sad\",\"angry\"]}," +
+            "\"actions\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"required\":[\"functionName\"],\"properties\":{" +
+            "\"functionName\":{\"type\":\"string\",\"enum\":[\"move_to\",\"pick_up\",\"put_down\",\"give_to_player\",\"equip_item\",\"unequip_item\"]}," +
+            "\"targetId\":{\"type\":\"string\"}," +
+            "\"itemId\":{\"type\":\"string\"}," +
+            "\"surfaceId\":{\"type\":\"string\"}," +
+            "\"slotOrItemId\":{\"type\":\"string\"}" +
+            "}}}}}";
+
+        private async Task<string> SendChatRequestAsync(string userText, float overrideTemperature = -1f)
         {
             List<OllamaMessage> messages = new List<OllamaMessage>();
 
             string systemPrompt = promptBuilder != null
                 ? promptBuilder.BuildSystemPrompt(_lastActionSummary, _lastTouchSummary)
-                : "Trả lời ngắn gọn bằng JSON {\"reply\":\"...\",\"actions\":[]}.";
+                : "Trả lời ngắn gọn bằng JSON {\"reply\":\"...\",\"emotion\":\"neutral\",\"actions\":[]}.";
 
             messages.Add(new OllamaMessage { role = "system", content = systemPrompt });
             messages.AddRange(_history);
@@ -155,10 +194,11 @@ namespace NeverBeAlone.AI
                 messages = messages.ToArray(),
                 stream = false,
                 format = "json",
-                options = new OllamaOptions { temperature = temperature }
+                options = new OllamaOptions { temperature = overrideTemperature >= 0f ? overrideTemperature : temperature }
             };
 
-            string bodyJson = JsonUtility.ToJson(payload);
+            string bodyJson = JsonUtility.ToJson(payload)
+                .Replace("\"format\":\"json\"", "\"format\":" + DecisionJsonSchema);
             byte[] bodyBytes = Encoding.UTF8.GetBytes(bodyJson);
 
             using (UnityWebRequest request = new UnityWebRequest(endpointUrl, "POST"))
@@ -272,6 +312,7 @@ namespace NeverBeAlone.AI
         private class LlmDecisionPayload
         {
             public string reply;
+            public string emotion;
             public ActionCommand[] actions;
         }
     }
